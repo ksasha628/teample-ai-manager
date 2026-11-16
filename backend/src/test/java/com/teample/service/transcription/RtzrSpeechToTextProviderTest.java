@@ -45,6 +45,21 @@ class RtzrSpeechToTextProviderTest {
     }
 
     @Test
+    void missingTimestampIsNotConvertedToZeroAndSurvivesStorage() throws Exception {
+        var result = provider.parsePollResponse(objectMapper.readTree("""
+            {"status":"completed","results":{"utterances":[
+              {"msg":"missing"},{"start_at":0,"msg":"start"},
+              {"start_at":65000,"duration":2000,"msg":"later"}]}}
+            """));
+        String stored = objectMapper.writeValueAsString(result.segments());
+        var restored = objectMapper.readValue(stored, com.teample.entity.TranscriptSegment[].class);
+        assertThat(restored).extracting(com.teample.entity.TranscriptSegment::getStartMs)
+                .containsExactly(-1L, 0L, 65000L);
+        var legacyMissing = objectMapper.readValue("{\"text\":\"legacy\"}", com.teample.entity.TranscriptSegment.class);
+        assertThat(legacyMissing.getStartMs()).isEqualTo(-1L);
+    }
+
+    @Test
     void transcribingStatusIsStillProcessing() throws Exception {
         SpeechToTextProvider.PollResult result =
                 provider.parsePollResponse(objectMapper.readTree("{\"id\":\"job\",\"status\":\"transcribing\"}"));

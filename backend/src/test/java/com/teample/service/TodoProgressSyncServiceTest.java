@@ -85,6 +85,66 @@ class TodoProgressSyncServiceTest {
     }
 
     @Test
+    void multipleAssigneesAreDedupedAndKeepIndependentCompletion() {
+        MinutesRepository minutesRepository = mock(MinutesRepository.class);
+        ProjectMemberRepository projectMemberRepository = mock(ProjectMemberRepository.class);
+        ProjectTodoRepository projectTodoRepository = mock(ProjectTodoRepository.class);
+        TodoMemberProgressRepository todoMemberProgressRepository = mock(TodoMemberProgressRepository.class);
+        TodoProgressSyncService service = new TodoProgressSyncService(
+                minutesRepository,
+                projectMemberRepository,
+                projectTodoRepository,
+                todoMemberProgressRepository
+        );
+        Project project = Project.builder()
+                .id("project-id")
+                .name("project")
+                .members(List.of("legacy"))
+                .build();
+        Minutes minutes = Minutes.builder()
+                .id("minutes-id")
+                .project(project)
+                .meetingDate(LocalDate.now())
+                .todos(List.of(new TodoData("Alice, Bob, Alice", "Share update", "2099-01-01")))
+                .build();
+        ProjectTodo savedTodo = ProjectTodo.builder()
+                .id("todo-id")
+                .project(project)
+                .minutes(minutes)
+                .sourceIndex(0)
+                .build();
+        when(projectMemberRepository.findByProjectIdOrderByJoinedAtAsc("project-id"))
+                .thenReturn(List.of(
+                        member(project, "user-a", "Alice"),
+                        member(project, "user-b", "Bob")
+                ));
+        when(projectTodoRepository.findByMinutesId("minutes-id")).thenReturn(List.of());
+        when(projectTodoRepository.save(any(ProjectTodo.class))).thenAnswer(invocation -> {
+            ProjectTodo todo = invocation.getArgument(0);
+            todo.setId(savedTodo.getId());
+            return todo;
+        });
+        TodoMemberProgress completed = TodoMemberProgress.builder().userId("user-a").memberName("Alice")
+                .completed(true).assigned(true).build();
+        when(todoMemberProgressRepository.findByTodoId("todo-id")).thenReturn(List.of(completed));
+        ArgumentCaptor<TodoMemberProgress> progressCaptor = ArgumentCaptor.forClass(TodoMemberProgress.class);
+        when(todoMemberProgressRepository.save(progressCaptor.capture()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.syncMinutes(project, minutes);
+
+        assertThat(progressCaptor.getAllValues())
+                .extracting(TodoMemberProgress::getMemberName)
+                .containsExactly("Alice", "Bob");
+        assertThat(progressCaptor.getAllValues())
+                .extracting(TodoMemberProgress::getUserId)
+                .containsExactly("user-a", "user-b");
+        assertThat(progressCaptor.getAllValues()).extracting(TodoMemberProgress::getCompleted)
+                .containsExactly(true, false);
+        assertThat(progressCaptor.getAllValues().get(0)).isSameAs(completed);
+    }
+
+    @Test
     void deletedTodoRemovesItsProgressRowsBeforeSavingTheRest() {
         MinutesRepository minutesRepository = mock(MinutesRepository.class);
         ProjectMemberRepository projectMemberRepository = mock(ProjectMemberRepository.class);

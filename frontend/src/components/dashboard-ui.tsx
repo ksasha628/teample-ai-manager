@@ -6,8 +6,8 @@ import type { DeadlineStatus, TodoAssignment } from "@/types/dashboard";
 const deadlineLabels: Record<DeadlineStatus, string> = {
   ON_TRACK: "기한 내",
   OVERDUE: "기한 지남",
-  NO_DEADLINE: "기한 없음",
-  UNKNOWN_DEADLINE: "기한 미정",
+  NO_DEADLINE: "기한 미정",
+  UNKNOWN_DEADLINE: "날짜 확인 필요",
 };
 
 const deadlineClasses: Record<DeadlineStatus, string> = {

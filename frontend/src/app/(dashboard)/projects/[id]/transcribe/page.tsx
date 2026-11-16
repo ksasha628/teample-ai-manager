@@ -676,7 +676,7 @@ function MappingStep({
                 {(samples[label] ?? []).map((sample) => (
                   <li key={`${label}-${sample.startMs}`} className="flex gap-2">
                     <span className="shrink-0 font-mono text-xs text-zinc-400">
-                      {formatSeconds(Math.floor(sample.startMs / 1000))}
+                      {sample.startMs >= 0 ? formatSeconds(Math.floor(sample.startMs / 1000)) : "시간 정보 없음"}
                     </span>
                     <span className="min-w-0 break-words">{sample.text}</span>
                   </li>
@@ -703,7 +703,7 @@ function MappingStep({
             {transcription.segments.map((segment, index) => (
               <li key={`${segment.startMs}-${index}`} className="flex gap-2">
                 <span className="shrink-0 font-mono text-xs text-zinc-400">
-                  {formatSeconds(Math.floor(segment.startMs / 1000))}
+                  {segment.startMs >= 0 ? formatSeconds(Math.floor(segment.startMs / 1000)) : "시간 정보 없음"}
                 </span>
                 <span className="shrink-0 font-medium">
                   {speakerNames[segment.speaker] || `화자 ${segment.speaker}`}

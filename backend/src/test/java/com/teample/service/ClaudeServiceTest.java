@@ -7,6 +7,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClaudeServiceTest {
 
     @Test
+    void sharedAssigneesAndDeadlineSurviveAiParsing() {
+        var result = new ClaudeService().parseResponse("""
+            {"todos":[{"name":"Alice, Bob","task":"Shared task","deadline":"2026-11-20"}]}
+            """);
+        assertThat(result.todos()).hasSize(1);
+        assertThat(result.todos().get(0).getName()).isEqualTo("Alice, Bob");
+        assertThat(result.todos().get(0).getDeadline()).isEqualTo("2026-11-20");
+    }
+
+    @Test
     void parsesEvidenceAlongsideBackwardCompatibleMinutesFields() {
         String response = """
                 ```json

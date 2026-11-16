@@ -52,6 +52,40 @@ class ProjectTodoServiceTest {
     }
 
     @Test
+    void addingAnUnfinishedAssigneeReopensAggregateWithoutResettingCompletedMember() {
+        Project project = Project.builder().id("project-id").build();
+        Minutes minutes = Minutes.builder().id("minutes-id").project(project)
+                .todos(List.of(new TodoData("source", "Alice, Bob", "Task", "2026-11-20"))).build();
+        IntegratedTodo existing = IntegratedTodo.builder().id("todo").project(project).minutes(minutes)
+                .sourceTodoId("source").status(TodoStatus.COMPLETED).build();
+        var dashboardTodo = com.teample.entity.ProjectTodo.builder().id("dashboard-todo").build();
+        var alice = com.teample.entity.TodoMemberProgress.builder().userId("alice").completed(true).build();
+        var bob = com.teample.entity.TodoMemberProgress.builder().userId("bob").completed(false).build();
+        when(todoRepository.findByMinutesIdOrderBySourceIndexAsc("minutes-id")).thenReturn(List.of(existing));
+        when(projectTodoRepository.findByMinutesIdAndSourceTodoId("minutes-id", "source")).thenReturn(Optional.of(dashboardTodo));
+        when(todoMemberProgressRepository.findByTodoIdAndAssignedTrue("dashboard-todo")).thenReturn(List.of(alice, bob));
+        service.synchronizeFromMinutes(minutes);
+        assertThat(existing.getStatus()).isEqualTo(TodoStatus.TODO);
+        assertThat(alice.getCompleted()).isTrue();
+        assertThat(bob.getCompleted()).isFalse();
+    }
+
+    @Test
+    void legacyBoardDeadlineFallsBackToMinutesByStableTodoId() {
+        Project project = Project.builder().id("project-id").build();
+        Minutes minutes = Minutes.builder().id("minutes-id").project(project).meetingDate(LocalDate.of(2026, 11, 16))
+                .todos(List.of(new TodoData("source-id", "Alice, Bob", "Task", "11월 20일"))).build();
+        IntegratedTodo todo = IntegratedTodo.builder().id("todo-id").project(project).minutes(minutes)
+                .sourceTodoId("source-id").sourceIndex(9).build();
+        when(todoRepository.findByIdAndProjectId("todo-id", "project-id")).thenReturn(Optional.of(todo));
+        var response = service.findOne("project-id", "todo-id");
+        assertThat(response.getDueDate()).isEqualTo(LocalDate.of(2026, 11, 20));
+        assertThat(response.getDeadline()).isEqualTo("2026-11-20");
+        minutes.getTodos().get(0).setDeadline("발표 전날");
+        assertThat(service.findOne("project-id", "todo-id").getDeadline()).isEqualTo("발표 전날");
+    }
+
+    @Test
     void synchronizesMeetingTodosWithoutChangingMinutesJson() {
         Project project = Project.builder().id("project-id").build();
         List<TodoData> source = List.of(

@@ -1,6 +1,5 @@
 package com.teample.entity;
 
-import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -10,10 +9,19 @@ import lombok.NoArgsConstructor;
  */
 @Data
 @NoArgsConstructor
-@AllArgsConstructor
 public class TranscriptSegment {
     private String speaker;
-    private long startMs;
-    private long endMs;
+    private long startMs = -1;
+    private long endMs = -1;
     private String text;
+    private java.util.List<Word> words = java.util.List.of();
+
+    public TranscriptSegment(String speaker, long startMs, long endMs, String text) {
+        this.speaker = speaker;
+        this.startMs = startMs;
+        this.endMs = endMs;
+        this.text = text;
+    }
+
+    public record Word(long startMs, String text) {}
 }

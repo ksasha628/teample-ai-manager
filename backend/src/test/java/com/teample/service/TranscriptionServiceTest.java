@@ -39,6 +39,21 @@ class TranscriptionServiceTest {
     private final AuthenticatedUser user = new AuthenticatedUser("user-1", "박규남", null);
 
     @Test
+    void storedTimingAndWordsReachTheApiWithoutDefaultingMissingTime(@TempDir Path tempDir) {
+        Fixture fixture = new Fixture(tempDir, false);
+        TranscriptSegment segment = new TranscriptSegment("0", 65000, 67000, "마감은 내일");
+        segment.setWords(List.of(new TranscriptSegment.Word(65000, "마감은"), new TranscriptSegment.Word(66000, "내일")));
+        Transcription transcription = Transcription.builder().project(fixture.project)
+                .segmentsJson(fixture.service.writeJson(List.of(segment, new TranscriptSegment("1", -1, -1, "시간 없음")))).build();
+        var response = fixture.service.toResponse(transcription);
+        assertThat(response.segments().get(0).getStartMs()).isEqualTo(65000);
+        assertThat(response.segments().get(0).getWords().get(1).startMs()).isEqualTo(66000);
+        assertThat(response.segments().get(1).getStartMs()).isEqualTo(-1);
+        assertThat(fixture.service.buildTranscriptText(response.segments(), Map.of()))
+                .contains("[01:05]").doesNotContain("[00:00]");
+    }
+
+    @Test
     void uploadIsRejectedWhenProviderIsNotConfigured(@TempDir Path tempDir) {
         Fixture fixture = new Fixture(tempDir, false);
         MockMultipartFile file = new MockMultipartFile("file", "meeting.mp3", "audio/mpeg", new byte[]{1, 2, 3});

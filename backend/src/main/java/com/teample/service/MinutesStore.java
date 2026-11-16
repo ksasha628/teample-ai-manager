@@ -22,8 +22,8 @@ public class MinutesStore {
     @Transactional
     public Minutes saveAndSync(Project project, Minutes minutes) {
         Minutes saved = minutesRepository.save(minutes);
-        projectTodoService.synchronizeFromMinutes(saved);
         todoProgressSyncService.syncMinutes(project, saved);
+        projectTodoService.synchronizeFromMinutes(saved);
         return saved;
     }
 }
