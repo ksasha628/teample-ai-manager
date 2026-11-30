@@ -14,7 +14,7 @@ import { supabase } from "@/lib/supabase";
 import { withTimeout } from "@/lib/with-timeout";
 
 const ADMIN_TEST_ID = "admin";
-const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
 function LoginForm() {
   const router = useRouter();
