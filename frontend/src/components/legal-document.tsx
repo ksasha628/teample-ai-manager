@@ -52,6 +52,9 @@ export function LegalDocument({
         </div>
 
         <footer className="mt-12 flex flex-wrap gap-4 border-t border-zinc-200 pt-6 text-sm text-zinc-500 dark:border-zinc-800">
+          <Link href="/support" className="hover:underline">고객지원·운영자 정보</Link>
+          <Link href="/legal/2026-12-07/terms" className="hover:underline">약관 버전 2026-12-07</Link>
+          <Link href="/legal/2026-12-07/privacy" className="hover:underline">처리방침 버전 2026-12-07</Link>
           <Link href="/privacy" className="hover:underline">
             개인정보처리방침
           </Link>

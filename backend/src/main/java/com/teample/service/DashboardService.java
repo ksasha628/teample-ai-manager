@@ -348,6 +348,7 @@ public class DashboardService {
         List<TodoMemberProgress> progressRows = todoMemberProgressRepository
                 .findByProjectIdAndUserIdAndAssignedTrue(project.getId(), userId)
                 .stream()
+                .filter(progress -> !UNASSIGNED.equals(progress.getUserId()))
                 .sorted(progressComparator())
                 .toList();
         List<TodoAssignmentResponse> todos = progressRows.stream()
@@ -373,6 +374,7 @@ public class DashboardService {
         Map<String, String> todoIndex = buildClientTodoIndex(project.getId());
         List<TodoMemberProgress> progressRows = todoMemberProgressRepository.findByProjectIdAndAssignedTrue(project.getId())
                 .stream()
+                .filter(progress -> !UNASSIGNED.equals(progress.getUserId()))
                 .sorted(progressComparator())
                 .toList();
         Map<String, List<TodoMemberProgress>> progressByUser = initMemberProgressMap(project);
@@ -381,8 +383,15 @@ public class DashboardService {
             progressByUser.computeIfAbsent(progress.getUserId(), ignored -> new ArrayList<>()).add(progress);
         }
 
+        Map<String, String> memberNames = new HashMap<>();
+        projectMemberRepository.findByProjectIdOrderByJoinedAtAsc(project.getId())
+                .forEach(member -> memberNames.putIfAbsent(member.getUserId(), member.getDisplayName()));
         List<TeamMemberProgressResponse> members = progressByUser.entrySet().stream()
-                .map(entry -> buildTeamMemberResponse(entry.getKey(), entry.getValue(), todoIndex))
+                .map(entry -> {
+                    TeamMemberProgressResponse member = buildTeamMemberResponse(entry.getKey(), entry.getValue(), todoIndex);
+                    if (memberNames.containsKey(entry.getKey())) member.setMemberName(memberNames.get(entry.getKey()));
+                    return member;
+                })
                 .toList();
 
         Map<String, List<TodoMemberProgress>> progressByTodo = new LinkedHashMap<>();
@@ -679,14 +688,16 @@ public class DashboardService {
                 .totalTodoCount(0)
                 .completedTodoCount(0)
                 .pendingTodoCount(0)
-                .progressRate(100)
+                .progressRate(0)
                 .todos(List.of())
                 .build();
     }
 
     private Map<String, List<TodoMemberProgress>> initMemberProgressMap(Project project) {
         List<String> accountMemberNames = projectMemberRepository.findByProjectIdOrderByJoinedAtAsc(project.getId()).stream()
-                .map(ProjectMember::getDisplayName)
+                .map(ProjectMember::getUserId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
                 .toList();
         if (!accountMemberNames.isEmpty()) {
             return initMemberProgressMap(accountMemberNames);
@@ -750,7 +761,7 @@ public class DashboardService {
 
     private int calculateProgressRate(int totalCount, int completedCount) {
         if (totalCount == 0) {
-            return 100;
+            return 0;
         }
         return (int) Math.round(((double) completedCount / totalCount) * 100);
     }
@@ -780,12 +791,13 @@ public class DashboardService {
     }
 
     private String resolveDeadlineStatus(String deadline) {
-        if (deadline == null || deadline.isBlank()) {
+        if (TodoDeadline.isMissing(deadline)) {
             return NO_DEADLINE;
         }
 
         try {
-            LocalDate deadlineDate = LocalDate.parse(deadline);
+            LocalDate deadlineDate = TodoDeadline.parse(deadline, null);
+            if (deadlineDate == null) return UNKNOWN_DEADLINE;
             return deadlineDate.isBefore(AppClock.today()) ? OVERDUE : ON_TRACK;
         } catch (DateTimeParseException e) {
             return UNKNOWN_DEADLINE;

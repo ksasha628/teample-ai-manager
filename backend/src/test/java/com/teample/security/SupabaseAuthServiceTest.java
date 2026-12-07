@@ -23,6 +23,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SupabaseAuthServiceTest {
 
+    @Test
+    void withdrawalRequiresRecentAuthenticationNotRefreshedIssuedAt() throws Exception {
+        KeyPair pair = keyPair();
+        SupabaseAuthService service = serviceWithJwks(jwks(pair), ISSUER);
+        long now = Instant.now().getEpochSecond();
+        for (long age : new long[]{0, 600}) {
+            String claims = "{\"sub\":\"user\",\"iss\":\"%s\",\"exp\":%d,\"iat\":%d,\"amr\":[{\"method\":\"otp\",\"timestamp\":%d}]}"
+                    .formatted(ISSUER, now + 3600, now, now - age);
+            var request = requestWithBearer(token(claims, pair, KEY_ID));
+            if (age == 0) service.requireRecentVerification(request);
+            else assertThatThrownBy(() -> service.requireRecentVerification(request)).hasMessageContaining("403");
+        }
+    }
+
     private static final String KEY_ID = "test-key-1";
     private static final String JWKS_URI = "https://project-ref.supabase.co/auth/v1/.well-known/jwks.json";
     private static final String ISSUER = "https://project-ref.supabase.co/auth/v1";

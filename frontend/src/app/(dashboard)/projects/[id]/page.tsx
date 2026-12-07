@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ProjectTodoBoard } from "@/components/project-todo-board";
+import { ProjectWorkspace } from "@/components/project-workspace";
 import { ProjectInviteDialog } from "@/components/project-invite-dialog";
 import { getCurrentAuthUser } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/client";
@@ -36,6 +36,7 @@ async function fetchProjectData(projectId: string, signal?: AbortSignal) {
 export default function ProjectDetailPage() {
   const router = useRouter();
   const { id } = useParams<{ id: string }>();
+  const [activeSection, setActiveSection] = useState<"work" | "minutes">("work");
   const [project, setProject] = useState<Project | null>(null);
   const [minutesList, setMinutesList] = useState<MinutesSummary[]>([]);
   const [accountMembers, setAccountMembers] = useState<ProjectMember[]>([]);
@@ -363,14 +364,6 @@ export default function ProjectDetailPage() {
                 팀원 초대
               </button>
             )}
-            {!isDeletedProject && (
-              <Link
-                href={`/projects/${id}/dashboard`}
-                className="flex-1 rounded-lg border border-zinc-300 px-4 py-2 text-center text-sm font-medium transition-colors hover:bg-zinc-100 sm:flex-none dark:border-zinc-700 dark:hover:bg-zinc-800"
-              >
-                진행률
-              </Link>
-            )}
             {canCreateMinutes && (
               <Link
                 href={`/projects/${id}/transcribe`}
@@ -657,11 +650,19 @@ export default function ProjectDetailPage() {
           </section>
         )}
 
-        <ProjectTodoBoard
-          projectId={id}
-          minutes={minutesList}
-          readOnly={isDeletedProject}
-        />
+        <nav aria-label="프로젝트 보기" className="mb-6 flex gap-2 border-b border-zinc-200 pb-3 dark:border-zinc-700">
+          {([['work', '업무 · 진행률'], ['minutes', '회의록']] as const).map(([section, label]) => (
+            <button key={section} type="button" aria-pressed={activeSection === section}
+              onClick={() => setActiveSection(section)}
+              className={`rounded-lg px-4 py-2 text-sm font-medium ${activeSection === section ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div hidden={activeSection !== "work"}>
+          <ProjectWorkspace project={project} minutes={minutesList} />
+        </div>
+        <div hidden={activeSection !== "minutes"}>
 
         {minutesList.length > 0 ? (
           <section>
@@ -697,6 +698,7 @@ export default function ProjectDetailPage() {
             </p>
           </div>
         )}
+        </div>
       </div>
       {isInviteDialogOpen && (
         <ProjectInviteDialog

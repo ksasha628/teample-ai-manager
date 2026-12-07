@@ -20,6 +20,7 @@ public class ProjectTodoResponse {
     private TodoStatus status;
     private Integer priorityOrder;
     private LocalDate dueDate;
+    private String deadline;
     private String completedAt;
     private String createdAt;
     private String updatedAt;

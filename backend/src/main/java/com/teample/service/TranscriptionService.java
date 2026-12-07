@@ -313,8 +313,10 @@ public class TranscriptionService {
         StringBuilder builder = new StringBuilder();
         for (TranscriptSegment segment : segments) {
             String name = speakerNames.getOrDefault(segment.getSpeaker(), "화자 " + segment.getSpeaker());
-            builder.append('[').append(formatTimestamp(segment.getStartMs())).append("] ")
-                    .append(name).append(": ").append(segment.getText().trim()).append('\n');
+            if (segment.getStartMs() >= 0) {
+                builder.append('[').append(formatTimestamp(segment.getStartMs())).append("] ");
+            }
+            builder.append(name).append(": ").append(segment.getText().trim()).append('\n');
         }
         return builder.toString().trim();
     }

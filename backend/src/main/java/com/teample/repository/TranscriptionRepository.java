@@ -12,6 +12,10 @@ import java.util.List;
 
 public interface TranscriptionRepository extends JpaRepository<Transcription, String> {
 
+    @Override
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "project")
+    java.util.Optional<Transcription> findById(String id);
+
     List<Transcription> findByProjectIdOrderByCreatedAtDesc(String projectId);
 
     List<Transcription> findByStatusIn(Collection<TranscriptionStatus> statuses);

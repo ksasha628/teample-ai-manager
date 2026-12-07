@@ -1,6 +1,8 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { AccountSettings } from "@/components/account-settings";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { KakaoLinkCard } from "@/components/kakao-link-card";
 import { SignOutButton } from "@/components/sign-out-button";
@@ -231,8 +233,15 @@ function ProfileContent() {
           <>
             <SubscriptionCard plan={plan} onPlanChanged={() => void loadPlan()} />
             <KakaoLinkCard initialNotice={kakaoLinkedNotice} />
+            <AccountSettings />
           </>
         )}
+        <footer className="mt-10 flex flex-wrap justify-center gap-4 text-xs text-zinc-500">
+          <Link href="/terms" className="hover:underline">이용약관</Link>
+          <Link href="/privacy" className="hover:underline">개인정보 처리방침</Link>
+          <Link href="/support" className="hover:underline">문의·운영자 정보</Link>
+          <span>© {new Date().getFullYear()} Teample AI Manager</span>
+        </footer>
       </div>
     </main>
   );

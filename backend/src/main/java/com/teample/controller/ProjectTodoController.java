@@ -32,6 +32,7 @@ import java.util.List;
 public class ProjectTodoController {
 
     private final ProjectTodoService todoService;
+    private final com.teample.service.DashboardService dashboardService;
     private final ProjectMemberService projectMemberService;
 
     @GetMapping
@@ -52,7 +53,13 @@ public class ProjectTodoController {
             HttpServletRequest servletRequest
     ) {
         projectMemberService.ensureProjectMember(projectId, authenticatedUser(servletRequest), isAdmin(servletRequest));
-        return ResponseEntity.ok(todoService.updateStatus(projectId, todoId, request.getStatus()));
+        // Resolve the project-scoped todo before touching the caller's assignment.
+        todoService.findOne(projectId, todoId);
+        var progressRequest = new com.teample.dto.dashboard.TodoProgressUpdateRequest();
+        progressRequest.setCompleted(request.getStatus() == TodoStatus.COMPLETED);
+        dashboardService.updateProgressByTodoAndUser(todoId, authenticatedUser(servletRequest), isAdmin(servletRequest), progressRequest)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Only your assigned progress can be changed."));
+        return ResponseEntity.ok(todoService.findOne(projectId, todoId));
     }
 
     @PutMapping("/order")

@@ -15,15 +15,26 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class MinutesStore {
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     private final MinutesRepository minutesRepository;
     private final ProjectTodoService projectTodoService;
     private final TodoProgressSyncService todoProgressSyncService;
 
     @Transactional
     public Minutes saveAndSync(Project project, Minutes minutes) {
+        // Recheck after the external AI call; retention/withdrawal may have removed the project.
+        if (entityManager != null) {
+            Project current = entityManager.find(Project.class, project.getId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+            if (current == null || current.blocksNewMinutes(AppClock.today()) || current.getSourcesDeletedAt() != null)
+                throw new IllegalStateException("종료되거나 삭제된 프로젝트에는 회의록을 저장할 수 없습니다.");
+            project = current;
+            minutes.setProject(current);
+        }
         Minutes saved = minutesRepository.save(minutes);
-        projectTodoService.synchronizeFromMinutes(saved);
         todoProgressSyncService.syncMinutes(project, saved);
+        projectTodoService.synchronizeFromMinutes(saved);
         return saved;
     }
 }

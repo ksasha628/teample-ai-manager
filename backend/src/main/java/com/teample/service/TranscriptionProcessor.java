@@ -89,7 +89,8 @@ public class TranscriptionProcessor {
 
     private void processInternal(String transcriptionId) {
         Transcription transcription = transcriptionRepository.findById(transcriptionId).orElse(null);
-        if (transcription == null || transcription.getStatus().isTerminal()) {
+        if (transcription == null || transcription.getStatus().isTerminal()
+                || (transcription.getProject() != null && transcription.getProject().blocksNewMinutes(AppClock.today()))) {
             return;
         }
         try {
@@ -110,12 +111,12 @@ public class TranscriptionProcessor {
                 log.info("전사 {} 처리가 중단되었습니다. 재시작 후 이어서 처리합니다.", transcriptionId);
                 return;
             }
-            fail(transcription, e.getMessage());
+            fail(transcription, "음성 인식 처리에 실패했습니다. 고객지원으로 문의해 주세요.");
         } catch (IOException e) {
-            fail(transcription, e.getMessage());
+            fail(transcription, "녹음 파일을 처리하지 못했습니다. 파일 형식과 ffmpeg 설치를 확인해 주세요.");
         } catch (RuntimeException e) {
-            log.error("전사 처리 중 예기치 않은 오류 (id={})", transcriptionId, e);
-            fail(transcription, "전사 처리 중 오류가 발생했습니다: " + e.getMessage());
+            log.error("전사 처리 실패 (id={})", transcriptionId);
+            fail(transcription, "전사 처리 중 오류가 발생했습니다.");
         }
     }
 
@@ -225,6 +226,8 @@ public class TranscriptionProcessor {
         Instant deadline = Instant.now().plus(maxWait);
         int consecutiveFailures = 0;
         while (Instant.now().isBefore(deadline)) {
+            Transcription current = transcriptionRepository.findById(transcription.getId()).orElse(null);
+            if (current == null || (current.getProject() != null && current.getProject().blocksNewMinutes(AppClock.today()))) return;
             sleep();
             SpeechToTextProvider.PollResult result;
             try {
@@ -238,7 +241,7 @@ public class TranscriptionProcessor {
                 if (consecutiveFailures >= MAX_CONSECUTIVE_POLL_FAILURES) {
                     throw e;
                 }
-                log.warn("전사 상태 조회 실패 {}회 (id={}): {}", consecutiveFailures, transcription.getId(), e.getMessage());
+                log.warn("전사 상태 조회 실패 {}회 (id={})", consecutiveFailures, transcription.getId());
                 continue;
             }
             switch (result.state()) {
@@ -247,7 +250,7 @@ public class TranscriptionProcessor {
                     return;
                 }
                 case FAILED -> {
-                    fail(transcription, result.error() == null ? "STT 처리에 실패했습니다." : result.error());
+                    fail(transcription, "STT 처리에 실패했습니다. 고객지원으로 문의해 주세요.");
                     return;
                 }
                 default -> {
@@ -294,7 +297,7 @@ public class TranscriptionProcessor {
      */
     private void saveFresh(Transcription working) {
         Transcription fresh = transcriptionRepository.findById(working.getId()).orElse(null);
-        if (fresh == null) {
+        if (fresh == null || (fresh.getProject() != null && fresh.getProject().blocksNewMinutes(AppClock.today()))) {
             log.info("전사 {}가 처리 중 삭제되어 결과를 저장하지 않습니다.", working.getId());
             return;
         }

@@ -4,6 +4,7 @@ import { hasAdminTestSession } from "@/lib/admin-test-auth";
 import { clearLocalAuthStorage } from "@/lib/clear-local-auth";
 import { supabase } from "@/lib/supabase";
 import { withTimeout } from "@/lib/with-timeout";
+import { getAccount } from "@/lib/api/account";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -34,6 +35,11 @@ export function AuthSessionGuard({ children }: { children: React.ReactNode }) {
         if (!data.session) {
           const currentPath = `${window.location.pathname}${window.location.search}`;
           router.replace(`/login?next=${encodeURIComponent(currentPath)}`);
+          return;
+        }
+        const account = await withTimeout(getAccount(), SESSION_CHECK_TIMEOUT_MS);
+        if (account.needsConsent || account.status !== "ACTIVE") {
+          router.replace(`/consent?next=${encodeURIComponent(pathname)}`);
           return;
         }
         if (isMounted) setIsChecking(false);

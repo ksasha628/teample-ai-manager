@@ -178,11 +178,11 @@ public class TodoProgressSyncService {
         String assignee = normalizeOptional(sourceAssignee);
 
         if (assignee == null) {
-            return List.of(new MemberRef(UNASSIGNED, UNASSIGNED));
+            return List.of();
         }
 
         if (isAllAssignee(assignee)) {
-            return members.isEmpty() ? List.of(new MemberRef(UNASSIGNED, UNASSIGNED)) : members;
+            return members.isEmpty() ? List.of() : members;
         }
 
         List<MemberRef> resolved = new ArrayList<>();
@@ -192,7 +192,7 @@ public class TodoProgressSyncService {
                 continue;
             }
             if (isAllAssignee(memberName)) {
-                return members.isEmpty() ? List.of(new MemberRef(UNASSIGNED, UNASSIGNED)) : members;
+                return members.isEmpty() ? List.of() : members;
             }
             resolved.add(resolveMember(memberName, members));
         }
@@ -211,7 +211,7 @@ public class TodoProgressSyncService {
                 .distinct()
                 .toList();
         if (!accountMembers.isEmpty()) {
-            return accountMembers;
+            return dedupe(accountMembers);
         }
         return normalizeProjectMembers(project.getMembers());
     }

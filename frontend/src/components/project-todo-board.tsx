@@ -16,6 +16,8 @@ import {
 } from "@/lib/api/todos";
 import type { MinutesSummary, ProjectTodo } from "@/types/minutes";
 
+import type { TodoAssignment, TeamTodoProgress } from "@/types/dashboard";
+
 type TodoViewMode = "all" | "meeting";
 
 type TodoDisplayItem =
@@ -51,10 +53,16 @@ export function ProjectTodoBoard({
   projectId,
   minutes,
   readOnly = false,
+  assignments = [],
+  teamTodos = [],
+  onStatusChanged,
 }: {
   projectId: string;
   minutes: MinutesSummary[];
   readOnly?: boolean;
+  assignments?: TodoAssignment[];
+  teamTodos?: TeamTodoProgress[];
+  onStatusChanged?: () => void;
 }) {
   const [status, setStatus] = useState<ProjectTodoStatus>("TODO");
   const [viewMode, setViewMode] = useState<TodoViewMode>("meeting");
@@ -147,22 +155,25 @@ export function ProjectTodoBoard({
   const handleStatusChange = async (todo: ProjectTodo) => {
     if (readOnly || pendingTodoId || exitingTodoId || isEditingOrder) return;
 
-    const previousStatus = todo.status;
+    const assignment = assignments.find(item => item.todoId === todo.id);
+    if (!assignment) return;
+    const previousStatus = assignment.completed ? "COMPLETED" : "TODO";
     const nextStatus: ProjectTodoStatus =
-      todo.status === "TODO" ? "COMPLETED" : "TODO";
+      assignment.completed ? "TODO" : "COMPLETED";
     const originalIndex = todos.findIndex((item) => item.id === todo.id);
     const isLastTodo = todos.length === 1;
     const feedbackStartedAt = performance.now();
     setPendingTodoId(todo.id);
     setError("");
-    setTodos((current) =>
-      current.map((item) =>
-        item.id === todo.id ? { ...item, status: nextStatus } : item
-      )
-    );
+
 
     try {
-      await updateProjectTodoStatus(projectId, todo.id, nextStatus);
+      const updated = await updateProjectTodoStatus(projectId, todo.id, nextStatus);
+      onStatusChanged?.();
+      if (updated.status === todo.status) {
+        setTodos(current => current.map(item => item.id === updated.id ? updated : item));
+        return;
+      }
 
       const remainingFeedbackTime = Math.max(
         0,
@@ -197,11 +208,6 @@ export function ProjectTodoBoard({
         exitTimerRef.current = null;
       }, 200);
     } catch (updateError) {
-      setTodos((current) =>
-        current.map((item) =>
-          item.id === todo.id ? { ...item, status: previousStatus } : item
-        )
-      );
       setError(
         updateError instanceof Error
           ? updateError.message
@@ -253,6 +259,7 @@ export function ProjectTodoBoard({
         transition.todo.id,
         transition.previousStatus
       );
+      onStatusChanged?.();
     } catch (undoError) {
       setTodos((current) =>
         current.filter((item) => item.id !== transition.todo.id)
@@ -617,6 +624,8 @@ export function ProjectTodoBoard({
             }
 
             const { todo, index, position } = item;
+            const ownAssignment = assignments.find(assignment => assignment.todoId === todo.id);
+            const ownCompleted = ownAssignment?.completed ?? false;
 
             return (
             <div
@@ -664,15 +673,15 @@ export function ProjectTodoBoard({
                     type="button"
                     onClick={() => void handleStatusChange(todo)}
                     disabled={Boolean(
-                      readOnly ||
+                      readOnly || !ownAssignment ||
                         pendingTodoId ||
                         exitingTodoId ||
                         isEditingOrder
                     )}
-                    aria-pressed={todo.status === "COMPLETED"}
-                    aria-label={todo.status === "TODO" ? "업무 완료 처리" : "업무 복원"}
+                    aria-pressed={ownCompleted}
+                    aria-label={!ownCompleted ? "내 할당 완료 처리" : "내 할당 복원"}
                     className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-[background-color,border-color,transform] duration-150 motion-reduce:transition-none disabled:cursor-not-allowed ${
-                      todo.status === "COMPLETED"
+                      ownCompleted
                         ? "scale-[1.03] border-emerald-500 bg-emerald-500 text-white"
                         : "border-zinc-300 bg-white text-transparent hover:border-emerald-400 dark:border-zinc-600 dark:bg-zinc-950"
                     }`}
@@ -681,7 +690,7 @@ export function ProjectTodoBoard({
                       viewBox="0 0 20 20"
                       aria-hidden="true"
                       className={`h-4 w-4 transition-[opacity,transform] duration-150 motion-reduce:transition-none ${
-                        todo.status === "COMPLETED"
+                        ownCompleted
                           ? "scale-100 opacity-100"
                           : "scale-75 opacity-0"
                       }`}
@@ -706,7 +715,12 @@ export function ProjectTodoBoard({
                     </p>
                     <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-zinc-500">
                       <span>담당 {todo.assignee?.name || "미지정"}</span>
-                      <span>기한 {todo.dueDate || "미정"}</span>
+                      <span>기한 {todo.dueDate || todo.deadline || "미정"}</span>
+                        {teamTodos.find(item => item.todoId === todo.id)?.assignments.map(assignment => (
+                          <span key={assignment.assignmentId} className={assignment.completed ? "text-emerald-600" : ""}>
+                            {assignment.memberName} · {assignment.completed ? "완료" : "진행 중"}
+                          </span>
+                        ))}
                       {todo.meetingNoteId && (
                         <Link
                           href={`/projects/${projectId}/minutes/${todo.meetingNoteId}`}

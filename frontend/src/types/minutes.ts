@@ -63,6 +63,7 @@ export interface ProjectTodo {
   status: "TODO" | "COMPLETED";
   priorityOrder: number;
   dueDate: string | null;
+  deadline?: string | null;
   completedAt: string | null;
   createdAt: string | null;
   updatedAt: string | null;

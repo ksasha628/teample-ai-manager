@@ -12,7 +12,8 @@ import {
   getTranscriptionAudio,
 } from "@/lib/api/transcriptions";
 import type { Minutes } from "@/types/minutes";
-import type { TranscriptSegment, Transcription } from "@/types/transcription";
+import { findEvidenceStart } from "@/lib/evidence-time";
+import type { Transcription } from "@/types/transcription";
 import { DeleteMinutesButton } from "./delete-button";
 
 export default function MinutesPage() {
@@ -477,34 +478,6 @@ function EvidencePopover({
       </span>
     </>
   );
-}
-
-/** 근거 인용문이 들어 있는 전사 세그먼트의 시작 시각(ms). 못 찾으면 null. */
-function findEvidenceStart(quote: string, segments: TranscriptSegment[]) {
-  const normalizedQuote = normalizeForMatch(quote);
-  if (!normalizedQuote) return null;
-
-  for (const segment of segments) {
-    const text = normalizeForMatch(segment.text);
-    if (!text) continue;
-    if (text.includes(normalizedQuote) || normalizedQuote.includes(text)) {
-      return segment.startMs;
-    }
-  }
-
-  const head = normalizedQuote.slice(0, 12);
-  if (head.length < 6) return null;
-  const partial = segments.find((segment) =>
-    normalizeForMatch(segment.text).includes(head)
-  );
-  return partial ? partial.startMs : null;
-}
-
-function normalizeForMatch(value: string) {
-  return value
-    .replace(/^\[[0-9:]+\]\s*[^:]{0,20}:\s*/, "")
-    .replace(/[\s"“”'‘’.,!?~…]/g, "")
-    .toLowerCase();
 }
 
 function formatTimestamp(ms: number) {

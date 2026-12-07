@@ -26,6 +26,7 @@ public class ProjectMemberService {
     private final ProjectMemberRepository projectMemberRepository;
     private final ProjectRepository projectRepository;
     private final TodoMemberProgressRepository todoMemberProgressRepository;
+    private final com.teample.repository.ServiceAccountRepository accounts;
 
     @Transactional
     public void addOwner(Project project, AuthenticatedUser user) {
@@ -86,6 +87,8 @@ public class ProjectMemberService {
     /** OWNER가 다른 MEMBER에게 소유권을 넘긴다. 넘긴 사람은 MEMBER가 되어 이후 프로젝트를 나갈 수 있다. */
     @Transactional
     public void transferOwnership(String projectId, String targetUserId, AuthenticatedUser requester, boolean admin) {
+        if (accounts.findById(targetUserId).map(a -> a.getStatus().startsWith("DELET")).orElse(false))
+            throw new ProjectMemberConflictException("탈퇴 처리 중인 회원에게 소유권을 이전할 수 없습니다.");
         Project project = requireAccountManagedProject(projectId);
         ensureProjectOwner(project, requester, admin);
 

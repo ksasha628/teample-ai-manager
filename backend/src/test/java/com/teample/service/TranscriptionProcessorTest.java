@@ -104,7 +104,7 @@ class TranscriptionProcessorTest {
         new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600).process("tr-1");
 
         assertThat(transcription.getStatus()).isEqualTo(TranscriptionStatus.FAILED);
-        assertThat(transcription.getErrorMessage()).isEqualTo("quota exceeded");
+        assertThat(transcription.getErrorMessage()).contains("STT 처리에 실패").doesNotContain("quota exceeded");
         verify(provider, never()).submit(any(), anyString(), any());
     }
 
@@ -146,7 +146,7 @@ class TranscriptionProcessorTest {
         new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600).process("tr-1");
 
         assertThat(transcription.getStatus()).isEqualTo(TranscriptionStatus.FAILED);
-        assertThat(transcription.getErrorMessage()).isEqualTo("STT down");
+        assertThat(transcription.getErrorMessage()).contains("음성 인식 처리에 실패").doesNotContain("STT down");
         verify(provider, times(5)).poll("job-9");
     }
 

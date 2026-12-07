@@ -329,7 +329,8 @@ class SubscriptionServiceTest {
                     .thenAnswer(inv -> Optional.ofNullable(recordsByOrderId.get(inv.<String>getArgument(0))));
             when(plans.resolve(any(), eq(false))).thenReturn(new PlanService.PlanSnapshot(
                     PlanType.PREMIUM, null, true, new PlanService.PlanUsage(0, 600)));
-            service = new SubscriptionService(new SubscriptionStore(subscriptions, payments, plans), plans, toss, 4900);
+            service = new SubscriptionService(new SubscriptionStore(subscriptions, payments, plans), plans, toss, 4900,
+                    mock(com.teample.repository.ServiceAccountRepository.class));
         }
 
         Subscription register(Subscription subscription) {

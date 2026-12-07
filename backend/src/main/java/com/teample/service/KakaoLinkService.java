@@ -116,6 +116,16 @@ public class KakaoLinkService {
         kakaoLinkRepository.delete(link.get());
     }
 
+    /** Unlike manual unlink, preserve credentials on provider failure so withdrawal can retry. */
+    @Transactional
+    public void unlinkForWithdrawal(String userId) {
+        var link = kakaoLinkRepository.findById(userId);
+        if (link.isEmpty()) return;
+        try { kakaoApiClient.unlink(validAccessToken(link.get())); }
+        catch (KakaoApiException e) { throw new IllegalStateException("카카오 연결 해제를 재시도해야 합니다."); }
+        kakaoLinkRepository.delete(link.get());
+    }
+
     /**
      * 사용자 본인에게 카카오톡 메시지를 보낸다. 토큰이 만료됐으면 갱신 후 재시도한다.
      * 갱신 실패로 refresh token을 비운 상태 변경은 409를 던져도 커밋되어야 하므로 ResponseStatusException은 롤백하지 않는다.

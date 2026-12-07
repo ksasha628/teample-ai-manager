@@ -112,7 +112,7 @@ public class MinutesService {
         ClaudeService.MinutesResult result;
         try {
             result = claudeService.analyze(
-                    rawText,
+                    "회의 날짜: " + meetingDate + "\n" + rawText,
                     project.getName(),
                     resolveProjectMemberNames(project),
                     sourceKind
@@ -122,6 +122,7 @@ public class MinutesService {
         }
 
         List<TodoData> todos = new ArrayList<>(safeList(result.todos()));
+        todos.forEach(todo -> todo.setDeadline(java.util.Objects.requireNonNullElse(TodoDeadline.normalize(todo.getDeadline(), meetingDate), "미정")));
         TodoIdentity.assignMissingIds(todos);
 
         Minutes minutes = Minutes.builder()
@@ -199,6 +200,8 @@ public class MinutesService {
         List<String> nextAgenda = new ArrayList<>(safeList(request.getNextAgenda()));
         List<TodoData> todos = mergeTodos(safeList(minutes.getTodos()), safeList(request.getTodos()));
 
+        todos.forEach(todo -> todo.setDeadline(java.util.Objects.requireNonNullElse(TodoDeadline.normalize(todo.getDeadline(), minutes.getMeetingDate()), "미정")));
+
         // 근거 인용은 위치로 대응되므로, 편집 전 항목 텍스트를 기준으로 다시 정렬한다.
         if (minutes.getEvidence() != null) {
             EvidenceData old = minutes.getEvidence();
@@ -223,8 +226,8 @@ public class MinutesService {
         minutes.setTodos(todos);
         minutes.setNextAgenda(nextAgenda);
         Minutes saved = minutesRepository.save(minutes);
-        projectTodoService.synchronizeFromMinutes(saved);
         todoProgressSyncService.syncMinutes(saved.getProject(), saved);
+        projectTodoService.synchronizeFromMinutes(saved);
         return toResponse(saved);
     }
 

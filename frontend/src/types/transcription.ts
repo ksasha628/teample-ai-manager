@@ -10,6 +10,7 @@ export interface TranscriptSegment {
   startMs: number;
   endMs: number;
   text: string;
+  words?: { startMs: number; text: string }[];
 }
 
 export interface Transcription {

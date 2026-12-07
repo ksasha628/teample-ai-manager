@@ -17,6 +17,7 @@ export default function EditMinutesPage() {
   const [discussions, setDiscussions] = useState<string[]>([]);
   const [decisions, setDecisions] = useState<string[]>([]);
   const [pending, setPending] = useState<string[]>([]);
+  const [memberNames, setMemberNames] = useState<string[]>([]);
   const [todos, setTodos] = useState<Todo[]>([]);
   const [nextAgenda, setNextAgenda] = useState<string[]>([]);
   const [loadedKey, setLoadedKey] = useState("");
@@ -53,6 +54,7 @@ export default function EditMinutesPage() {
         ]);
         if (isStale()) return;
         applyMinutes(minutesData);
+        setMemberNames([...new Set(projectData.members)]);
         setIsProjectDeleted(projectData.status === "DELETED");
         setLoadError("");
         setMinutesNotFound(false);
@@ -101,6 +103,7 @@ export default function EditMinutesPage() {
         setPending(minutesData.pending || []);
         setTodos(minutesData.todos || []);
         setNextAgenda(minutesData.nextAgenda || []);
+        setMemberNames([...new Set(projectData.members)]);
         setIsProjectDeleted(projectData.status === "DELETED");
         setLoadError("");
         setMinutesNotFound(false);
@@ -159,9 +162,9 @@ export default function EditMinutesPage() {
           .map((todo) => ({
             // 기존 행은 백엔드가 준 id를 유지하고, 새로 추가한 행은 id 없이 보낸다.
             id: todo.id ?? undefined,
-            name: todo.name.trim(),
+            name: (todo.name ?? "").trim(),
             task: todo.task.trim(),
-            deadline: todo.deadline.trim(),
+            deadline: (todo.deadline ?? "").trim(),
           }))
           .filter((todo) => todo.name || todo.task || todo.deadline),
         nextAgenda: normalizeItems(nextAgenda),
@@ -396,12 +399,13 @@ export default function EditMinutesPage() {
               {todos.map((todo, index) => (
                 <div
                   key={index}
-                  className="grid grid-cols-2 gap-2 rounded-lg border border-zinc-200 p-3 sm:grid-cols-[6rem_1fr_7rem_auto] sm:border-0 sm:p-0 dark:border-zinc-700"
+                  className="grid grid-cols-2 gap-2 rounded-lg border border-zinc-200 p-3 sm:grid-cols-[12rem_1fr_9rem_auto] sm:border-0 sm:p-0 dark:border-zinc-700"
                 >
+                  <div>
                   <input
                     type="text"
-                    aria-label={`업무 ${index + 1} 담당자`}
-                    placeholder="담당자"
+                    aria-label={`업무 ${index + 1} 담당자 (쉼표로 여러 명 지정)`}
+                    placeholder="이름1, 이름2"
                     value={todo.name}
                     onChange={(event) =>
                       updateTodo(index, "name", event.target.value)
@@ -409,6 +413,17 @@ export default function EditMinutesPage() {
                     onKeyDown={preventEnterSubmit}
                     className="min-w-0 rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-900"
                   />
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {memberNames.map((name) => {
+                      const selected = (todo.name ?? "").split(/[,/;|&]+/).map(value => value.trim()).filter(Boolean);
+                      return <label key={name} className="flex items-center gap-1 text-xs">
+                        <input type="checkbox" checked={selected.includes(name)} onChange={(event) =>
+                          updateTodo(index, "name", (event.target.checked ? [...new Set([...selected, name])] : selected.filter(value => value !== name)).join(", "))
+                        } />{name}
+                      </label>;
+                    })}
+                  </div>
+                  </div>
                   <input
                     type="text"
                     aria-label={`업무 ${index + 1} 내용`}

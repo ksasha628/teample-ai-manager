@@ -227,7 +227,22 @@ class DashboardServiceTest {
     }
 
     @Test
-    void teamProgressSummaryHandlesEmptyTotalWithExistingProgressPolicy() {
+    void accountMemberCardsUseUserIdsAndKeepNamesForEmptyAssignments() {
+        when(projectRepository.findById("project-1")).thenReturn(Optional.of(project));
+        when(projectMemberRepository.findByProjectIdOrderByJoinedAtAsc("project-1"))
+                .thenReturn(List.of(
+                        com.teample.entity.ProjectMember.builder().userId("alice").displayName("Alice").build(),
+                        com.teample.entity.ProjectMember.builder().userId("bob").displayName("Bob").build()));
+        when(todoMemberProgressRepository.findByProjectIdAndAssignedTrue("project-1"))
+                .thenReturn(List.of(aliceProgress));
+        var dashboard = dashboardService.findTeamProjectDashboard("project-1", "alice").orElseThrow();
+        assertThat(dashboard.getMembers()).extracting(member -> member.getUserId()).containsExactly("alice", "bob");
+        assertThat(dashboard.getMembers()).extracting(member -> member.getMemberName()).containsExactly("Alice", "Bob");
+        assertThat(dashboard.getMembers().get(1).getProgressRate()).isZero();
+    }
+
+    @Test
+    void emptyAssignmentsHaveZeroProgress() {
         when(projectRepository.findById("project-1")).thenReturn(Optional.of(project));
         when(todoMemberProgressRepository.findByProjectIdAndAssignedTrue("project-1"))
                 .thenReturn(List.of());
@@ -240,7 +255,7 @@ class DashboardServiceTest {
         assertThat(dashboard.getTotalTodoCount()).isZero();
         assertThat(dashboard.getCompletedTodoCount()).isZero();
         assertThat(dashboard.getPendingTodoCount()).isZero();
-        assertThat(dashboard.getProgressRate()).isEqualTo(100);
+        assertThat(dashboard.getProgressRate()).isZero();
         assertThat(dashboard.getMembers()).hasSize(2);
         assertThat(dashboard.getTodos()).isEmpty();
     }

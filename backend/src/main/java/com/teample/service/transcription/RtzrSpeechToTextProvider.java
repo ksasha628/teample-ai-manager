@@ -121,16 +121,22 @@ public class RtzrSpeechToTextProvider implements SpeechToTextProvider {
                 List<TranscriptSegment> segments = new ArrayList<>();
                 long maxEnd = 0;
                 for (JsonNode utterance : root.path("results").path("utterances")) {
-                    long start = utterance.path("start_at").asLong(0);
+                    long start = utterance.path("start_at").asLong(-1);
                     long duration = utterance.path("duration").asLong(0);
                     String text = utterance.path("msg").asText("").trim();
                     if (text.isEmpty()) {
                         continue;
                     }
                     String speaker = utterance.hasNonNull("spk") ? utterance.path("spk").asText() : "0";
-                    long end = start + Math.max(duration, 0);
+                    long end = start >= 0 ? start + Math.max(duration, 0) : -1;
                     maxEnd = Math.max(maxEnd, end);
-                    segments.add(new TranscriptSegment(speaker, start, end, text));
+                    TranscriptSegment segment = new TranscriptSegment(speaker, start, end, text);
+                    List<TranscriptSegment.Word> words = new ArrayList<>();
+                    for (JsonNode word : utterance.path("words")) {
+                        words.add(new TranscriptSegment.Word(word.path("start_at").asLong(-1), word.path("text").asText("")));
+                    }
+                    segment.setWords(words);
+                    segments.add(segment);
                 }
                 return PollResult.completed(segments, maxEnd > 0 ? maxEnd : null);
             }
@@ -154,6 +160,7 @@ public class RtzrSpeechToTextProvider implements SpeechToTextProvider {
         ObjectNode diarization = config.putObject("diarization");
         diarization.put("spk_count", options.expectedSpeakers() == null ? 0 : Math.max(options.expectedSpeakers(), 0));
         config.put("use_itn", true);
+        config.put("use_word_timestamp", true);
         config.put("use_disfluency_filter", true);
         config.put("use_paragraph_splitter", false);
         try {

@@ -101,7 +101,18 @@ public class ProjectTodoService {
             todo.setContent(source.getTask().trim());
             todo.setAssigneeName(assigneeName);
             todo.setAssigneeId(stableAssigneeId(minutes.getProject().getId(), assigneeName));
-            todo.setDueDate(parseDueDate(source.getDeadline()));
+            todo.setDueDate(TodoDeadline.parse(source.getDeadline(), minutes.getMeetingDate()));
+            // Assignment edits may add unfinished members to a previously completed task.
+            ProjectTodo dashboardTodo = projectTodoRepository.findByMinutesIdAndSourceTodoId(minutes.getId(), source.getId()).orElse(null);
+            if (dashboardTodo != null) {
+                List<TodoMemberProgress> assigned = todoMemberProgressRepository.findByTodoIdAndAssignedTrue(dashboardTodo.getId());
+                boolean complete = !assigned.isEmpty() && assigned.stream().allMatch(row -> Boolean.TRUE.equals(row.getCompleted()));
+                TodoStatus aggregate = complete ? TodoStatus.COMPLETED : TodoStatus.TODO;
+                if (todo.getStatus() != aggregate) {
+                    todo.setStatus(aggregate);
+                    todo.setCompletedAt(complete ? LocalDateTime.now() : null);
+                }
+            }
             changed.add(todo);
         }
 
@@ -127,6 +138,11 @@ public class ProjectTodoService {
             return;
         }
         todoRepository.deleteByMinutesId(minutes.getId());
+    }
+
+    @Transactional(readOnly = true)
+    public ProjectTodoResponse findOne(String projectId, String todoId) {
+        return toResponse(findOwnedTodo(projectId, todoId));
     }
 
     @Transactional
@@ -192,15 +208,19 @@ public class ProjectTodoService {
                 .getBytes(StandardCharsets.UTF_8)).toString();
     }
 
-    private LocalDate parseDueDate(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
+    private String sourceDeadline(IntegratedTodo todo) {
+        if (todo.getDueDate() != null) return todo.getDueDate().toString();
+        Minutes minutes = todo.getMinutes();
+        if (minutes == null || minutes.getTodos() == null) return null;
+        for (int i = 0; i < minutes.getTodos().size(); i++) {
+            TodoData source = minutes.getTodos().get(i);
+            if (source != null && (todo.getSourceTodoId() != null
+                    ? todo.getSourceTodoId().equals(source.getId())
+                    : Objects.equals(todo.getSourceIndex(), i))) {
+                return TodoDeadline.normalize(source.getDeadline(), minutes.getMeetingDate());
+            }
         }
-        try {
-            return LocalDate.parse(value.trim());
-        } catch (DateTimeParseException ignored) {
-            return null;
-        }
+        return null;
     }
 
     private ProjectTodoResponse toResponse(IntegratedTodo todo) {
@@ -214,7 +234,8 @@ public class ProjectTodoService {
                 .meetingNoteId(todo.getMinutes() != null ? todo.getMinutes().getId() : null)
                 .status(todo.getStatus())
                 .priorityOrder(todo.getPriorityOrder())
-                .dueDate(todo.getDueDate())
+                .dueDate(todo.getDueDate() != null ? todo.getDueDate() : TodoDeadline.parse(sourceDeadline(todo), todo.getMinutes() != null ? todo.getMinutes().getMeetingDate() : null))
+                .deadline(sourceDeadline(todo))
                 .completedAt(format(todo.getCompletedAt()))
                 .createdAt(format(todo.getCreatedAt()))
                 .updatedAt(format(todo.getUpdatedAt()))

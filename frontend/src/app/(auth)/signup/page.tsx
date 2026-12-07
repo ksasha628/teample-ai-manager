@@ -64,6 +64,7 @@ export default function SignupPage() {
     <main className="flex flex-1 flex-col items-center justify-center px-4">
       <div className="w-full max-w-sm">
         <h1 className="text-2xl font-bold mb-6 text-center">회원가입</h1>
+        <p className="mb-4 text-sm text-zinc-500">만 14세 이상만 가입할 수 있습니다. 인증 후 필수 동의를 완료하면 서비스 가입이 완료됩니다.</p>
         <form onSubmit={signUp} className="flex flex-col gap-4">
           <input
             type="text"
