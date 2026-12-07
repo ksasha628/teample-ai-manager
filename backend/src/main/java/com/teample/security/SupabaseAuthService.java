@@ -61,6 +61,19 @@ public class SupabaseAuthService {
         return new AuthenticatedUser(authUserId, memberKey, email);
     }
 
+    /** Token refresh (iat) is not reauthentication. Require a signed recent OTP/password AMR. */
+    public void requireRecentVerification(HttpServletRequest request) {
+        JsonNode claims = verifyAndReadClaims(resolveBearerToken(request));
+        long now = Instant.now(clock).getEpochSecond();
+        for (JsonNode entry : claims.path("amr")) {
+            String method = entry.path("method").asText();
+            long timestamp = entry.path("timestamp").asLong(0);
+            if (("otp".equals(method) || "password".equals(method)) && timestamp <= now && now - timestamp <= 300) return;
+        }
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.FORBIDDEN, "탈퇴 전에 이메일 인증 또는 비밀번호 재확인이 필요합니다.");
+    }
+
     private String resolveBearerToken(HttpServletRequest request) {
         String authorization = request.getHeader("Authorization");
         if (authorization == null || !authorization.startsWith("Bearer ")) {

@@ -109,6 +109,10 @@ async function sendRequest<T>(
   }
 
   if (!response.ok) {
+    if (response.status === 428 && typeof window !== "undefined") {
+      window.location.replace(`/consent?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      throw new ApiError("필수 동의를 완료해 주세요.", 428);
+    }
     if (response.status === 401) {
       if (auth.mode === "ADMIN_TEST") {
         clearAdminTestSession();

@@ -43,7 +43,8 @@ class ProjectMemberServiceTest {
     @BeforeEach
     void setUp() {
         service = new ProjectMemberService(
-                projectMemberRepository, projectRepository, todoMemberProgressRepository);
+                projectMemberRepository, projectRepository, todoMemberProgressRepository,
+                org.mockito.Mockito.mock(com.teample.repository.ServiceAccountRepository.class));
     }
 
     @Test

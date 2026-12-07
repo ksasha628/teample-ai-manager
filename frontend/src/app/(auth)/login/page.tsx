@@ -26,7 +26,9 @@ function LoginForm() {
   const next = getSafeNextPath(searchParams.get("next"));
   const reason = searchParams.get("reason");
   const redirectMessage =
-    reason === "session-expired"
+    reason === "withdrawal-requested"
+      ? "탈퇴 요청을 접수했습니다. 계정 접근은 중단되며 개인정보 삭제를 처리합니다."
+      : reason === "session-expired"
       ? "로그인이 만료되었습니다. 다시 로그인해 주세요."
       : reason === "admin-session-expired"
         ? "관리자 테스트 인증이 만료되었습니다. 다시 로그인해 주세요."

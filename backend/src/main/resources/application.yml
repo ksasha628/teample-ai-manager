@@ -10,7 +10,7 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: ${JPA_DDL_AUTO:update}
     show-sql: false
     properties:
       hibernate:
@@ -49,6 +49,12 @@ admin:
 
 # 프리미엄 요금제: 토스페이먼츠 빌링 구독 또는 관리자 수동 부여
 app:
+  privacy:
+    # Enable only AFTER explicit approval of migration and real deletion rollout.
+    deletion-enabled: ${PRIVACY_DELETION_ENABLED:false}
+    # Undecided: -1 disables deletion of shared results. Never invent a retention period.
+    result-retention-days: ${PROJECT_RESULT_RETENTION_DAYS:-1}
+    sweep-ms: ${PRIVACY_SWEEP_MS:60000}
   frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:3000}
   # 쉼표로 구분한 정확한 Origin 목록. 와일드카드는 쓰지 않는다.
   cors-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

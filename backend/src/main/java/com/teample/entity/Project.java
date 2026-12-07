@@ -48,6 +48,9 @@ public class Project {
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 
+    @Column(name = "sources_deleted_at")
+    private LocalDateTime sourcesDeletedAt;
+
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();

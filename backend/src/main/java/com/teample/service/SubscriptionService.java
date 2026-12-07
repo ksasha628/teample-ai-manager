@@ -43,18 +43,21 @@ public class SubscriptionService {
     private final PlanService planService;
     private final TossPaymentsClient tossPaymentsClient;
     private final int priceKrw;
+    private final com.teample.repository.ServiceAccountRepository accounts;
     private final Map<String, ReentrantLock> userLocks = new ConcurrentHashMap<>();
 
     public SubscriptionService(
             SubscriptionStore store,
             PlanService planService,
             TossPaymentsClient tossPaymentsClient,
-            @Value("${app.plan.premium-price-krw:4900}") int priceKrw
+            @Value("${app.plan.premium-price-krw:4900}") int priceKrw,
+            com.teample.repository.ServiceAccountRepository accounts
     ) {
         this.store = store;
         this.planService = planService;
         this.tossPaymentsClient = tossPaymentsClient;
         this.priceKrw = priceKrw;
+        this.accounts = accounts;
     }
 
     /** 결제창을 열기 위한 값. 시크릿 키는 절대 포함하지 않는다. */
@@ -98,6 +101,7 @@ public class SubscriptionService {
     }
 
     private SubscriptionResponse confirmLocked(AuthenticatedUser user, String authKey, String customerKey) {
+        if (retiring(user.authUserId())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "탈퇴 처리 중입니다.");
         TossPaymentsClient.BillingKey issued;
         try {
             issued = tossPaymentsClient.issueBillingKey(authKey, customerKey);
@@ -143,12 +147,16 @@ public class SubscriptionService {
 
     public SubscriptionResponse cancel(AuthenticatedUser user) {
         requireUser(user);
+        ReentrantLock lock = lockFor(user.authUserId());
+        lock.lock();
+        try {
         Subscription subscription = store.findLatest(user.authUserId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "구독 내역이 없습니다."));
         if (subscription.getStatus() == SubscriptionStatus.CANCELED) {
             return toResponse(subscription, user);
         }
         return toResponse(store.cancel(subscription.getId(), LocalDateTime.now()), user);
+        } finally { lock.unlock(); }
     }
 
     public Optional<SubscriptionResponse> find(AuthenticatedUser user) {
@@ -192,7 +200,7 @@ public class SubscriptionService {
 
     private boolean renewOne(String subscriptionId, LocalDateTime now) {
         Subscription subscription = store.findById(subscriptionId).orElse(null);
-        if (subscription == null || subscription.getStatus() != SubscriptionStatus.ACTIVE
+        if (subscription == null || retiring(subscription.getUserId()) || subscription.getStatus() != SubscriptionStatus.ACTIVE
                 || subscription.getNextBillingAt() == null || subscription.getNextBillingAt().isAfter(now)) {
             return false;
         }
@@ -272,6 +280,16 @@ public class SubscriptionService {
 
     private ReentrantLock lockFor(String userId) {
         return userLocks.computeIfAbsent(userId, key -> new ReentrantLock());
+    }
+
+    public void withAccountLock(String userId, Runnable action) {
+        ReentrantLock lock = lockFor(userId);
+        lock.lock();
+        try { action.run(); } finally { lock.unlock(); }
+    }
+
+    private boolean retiring(String userId) {
+        return accounts.findById(userId).map(a -> a.getStatus().startsWith("DELET")).orElse(false);
     }
 
     private void ensureConfigured() {

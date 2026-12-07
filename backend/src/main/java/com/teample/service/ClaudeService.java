@@ -55,7 +55,8 @@ public class ClaudeService {
         if (client == null) {
             throw new RuntimeException("Anthropic API 키가 설정되지 않아 회의록을 생성할 수 없습니다.");
         }
-        String prompt = buildPrompt(rawText, subject, members, sourceKind == null ? SourceKind.CHAT : sourceKind);
+        String prompt = buildPrompt(AiInputPrivacy.minimize(rawText), AiInputPrivacy.minimize(subject),
+                members.stream().map(AiInputPrivacy::minimize).toList(), sourceKind == null ? SourceKind.CHAT : sourceKind);
 
         MessageCreateParams params = MessageCreateParams.builder()
                 .model(Model.CLAUDE_SONNET_4_5)

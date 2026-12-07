@@ -118,6 +118,7 @@ export default function TrashPage() {
         <div className="mb-8 flex items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold">휴지통</h1>
+            <p className="mt-2 text-xs text-zinc-500">종료 후 삭제된 원문·녹음·전사는 프로젝트를 복구해도 복원되지 않습니다. 공동 결과물은 별도 보유기간 정책을 따릅니다.</p>
             <p className="mt-1 text-sm text-zinc-500">
               삭제된 프로젝트를 복원하거나 영구 삭제할 수 있습니다.
             </p>
