@@ -16,8 +16,6 @@ import com.teample.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -37,6 +35,7 @@ public class ProjectService {
     private final ProjectInvitationRepository projectInvitationRepository;
     private final TranscriptionRepository transcriptionRepository;
     private final MediaStorageService mediaStorageService;
+    private final FileDeletionQueue fileDeletionQueue;
 
     public ProjectResponse create(ProjectRequest request) {
         return create(request, null);
@@ -154,27 +153,10 @@ public class ProjectService {
                     transcriptionRepository.deleteByProjectId(project.getId());
                     minutesRepository.deleteByProjectId(project.getId());
                     projectRepository.delete(project);
-                    deleteMediaAfterCommit(mediaPaths);
+                    mediaPaths.forEach(fileDeletionQueue::enqueue);
                     return true;
                 })
                 .orElse(false);
-    }
-
-    private void deleteMediaAfterCommit(List<String> mediaPaths) {
-        if (mediaPaths.isEmpty()) {
-            return;
-        }
-        Runnable cleanup = () -> mediaPaths.forEach(mediaStorageService::delete);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    cleanup.run();
-                }
-            });
-        } else {
-            cleanup.run();
-        }
     }
 
     private ProjectResponse toResponse(Project project) {

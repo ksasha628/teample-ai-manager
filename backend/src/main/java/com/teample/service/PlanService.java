@@ -35,14 +35,17 @@ public class PlanService {
     private final TranscriptionRepository transcriptionRepository;
     private final long premiumMonthlyMinutes;
     private final Set<String> planAdminIds;
+    private final AiUsageService usage;
 
     public PlanService(
             UserPlanRepository userPlanRepository,
             TranscriptionRepository transcriptionRepository,
             @Value("${app.plan.premium-monthly-minutes:600}") long premiumMonthlyMinutes,
-            @Value("${app.plan.admins:}") String planAdmins
+            @Value("${app.plan.admins:}") String planAdmins,
+            AiUsageService usage
     ) {
         this.userPlanRepository = userPlanRepository;
+        this.usage = usage;
         this.transcriptionRepository = transcriptionRepository;
         this.premiumMonthlyMinutes = premiumMonthlyMinutes;
         this.planAdminIds = Arrays.stream(planAdmins == null ? new String[0] : planAdmins.split(","))
@@ -115,6 +118,7 @@ public class PlanService {
         userPlan.setExpiresAt(expiresAt);
         userPlan.setNote(note);
         userPlan.setGrantedBy(grantedBy);
+        // The controller records intent; the persisted grant itself records actor and expiry.
         return userPlanRepository.save(userPlan);
     }
 
@@ -172,7 +176,7 @@ public class PlanService {
             return PlanUsage.empty(premiumMonthlyMinutes);
         }
         LocalDateTime monthStart = now.withDayOfMonth(1).toLocalDate().atStartOfDay();
-        long usedMs = transcriptionRepository.sumDurationMsByCreatedBySince(user.authUserId(), monthStart);
+        long usedMs = usage.transcriptionMs(user.authUserId());
         long usedMinutes = (usedMs + 59_999) / 60_000;
         return new PlanUsage(usedMinutes, premiumMonthlyMinutes);
     }

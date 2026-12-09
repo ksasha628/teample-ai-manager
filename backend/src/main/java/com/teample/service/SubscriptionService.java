@@ -16,7 +16,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -36,8 +35,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public class SubscriptionService {
 
     private static final Logger log = LoggerFactory.getLogger(SubscriptionService.class);
-    static final Duration PENDING_RETRY_AGE = Duration.ofHours(1);
-    private static final Set<String> UNKNOWN_OUTCOME_CODES = Set.of("NETWORK_ERROR", "INTERRUPTED");
+    private static final Set<String> UNKNOWN_OUTCOME_CODES = Set.of("NETWORK_ERROR", "INTERRUPTED", "INVALID_RESPONSE", "PAYMENT_MISMATCH");
 
     private final SubscriptionStore store;
     private final PlanService planService;
@@ -102,6 +100,15 @@ public class SubscriptionService {
 
     private SubscriptionResponse confirmLocked(AuthenticatedUser user, String authKey, String customerKey) {
         if (retiring(user.authUserId())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "탈퇴 처리 중입니다.");
+        Optional<Subscription> existingSubscription = store.findLatest(user.authUserId());
+        if (existingSubscription.isPresent()) {
+            Subscription existing = existingSubscription.get();
+            Optional<PaymentRecord> pending = store.findLatestPending(existing.getId());
+            if (pending.isPresent()) {
+                if (reconcilePending(existing, pending.get())) return toResponse(store.findById(existing.getId()).orElseThrow(), user);
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "이전 결제 결과를 확인 중입니다. 새 결제 요청은 잠시 후 시도해 주세요.");
+            }
+        }
         TossPaymentsClient.BillingKey issued;
         try {
             issued = tossPaymentsClient.issueBillingKey(authKey, customerKey);
@@ -109,6 +116,9 @@ public class SubscriptionService {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "카드 등록에 실패했습니다: " + e.getMessage(), e);
         }
 
+        if (!customerKey.equals(issued.customerKey())) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "카드 등록 응답의 고객 정보가 일치하지 않습니다.");
+        }
         LocalDateTime now = LocalDateTime.now();
         SubscriptionStore.BillingKeyApplied applied = store.applyBillingKey(
                 user.authUserId(), customerKey, issued, priceKrw, now);
@@ -126,8 +136,7 @@ public class SubscriptionService {
         ChargeOutcome outcome = charge(subscription, record, user.email(), user.memberKey());
         switch (outcome.status()) {
             case DONE -> {
-                store.markDone(record, outcome.payment());
-                return toResponse(store.extendPeriod(subscription.getId(), periodStart), user);
+                return toResponse(store.completeApproval(record, outcome.payment()), user);
             }
             case FAILED -> {
                 store.markFailed(record, outcome.failureMessage(), outcome.paymentKey());
@@ -205,11 +214,8 @@ public class SubscriptionService {
             return false;
         }
         Optional<PaymentRecord> pending = store.findLatestPending(subscription.getId());
-        if (pending.isPresent() && pending.get().getCreatedAt() != null
-                && pending.get().getCreatedAt().isAfter(now.minus(PENDING_RETRY_AGE))) {
-            log.info("구독 {}에 결과를 모르는 결제가 있어 1시간 동안 재청구하지 않습니다 (orderId={}).",
-                    subscription.getId(), pending.get().getOrderId());
-            return false;
+        if (pending.isPresent()) {
+            return reconcilePending(subscription, pending.get());
         }
 
         LocalDateTime periodStart = renewalPeriodStart(subscription, now);
@@ -222,8 +228,7 @@ public class SubscriptionService {
         ChargeOutcome outcome = charge(subscription, record, null, null);
         switch (outcome.status()) {
             case DONE -> {
-                store.markDone(record, outcome.payment());
-                store.extendPeriod(subscription.getId(), periodStart);
+                store.completeApproval(record, outcome.payment());
                 return true;
             }
             case FAILED -> {
@@ -260,15 +265,55 @@ public class SubscriptionService {
                             subscription.getCustomerKey(), record.getAmount(), record.getOrderId(),
                             SubscriptionStore.ORDER_NAME, customerEmail, customerName));
             if (payment.isDone()) {
+                if (!matches(record, payment)) return ChargeOutcome.unknown("PAYMENT_MISMATCH");
                 return ChargeOutcome.done(payment);
             }
-            return ChargeOutcome.failed("결제 상태가 완료가 아닙니다: " + payment.status(), payment.paymentKey());
+            if (Set.of("ABORTED", "EXPIRED", "CANCELED").contains(payment.status()) && matchesIdentity(record, payment)) {
+                return ChargeOutcome.failed("결제 상태가 완료가 아닙니다: " + payment.status(), payment.paymentKey());
+            }
+            return ChargeOutcome.unknown("결제 상태 확인 중");
         } catch (TossPaymentsException e) {
-            if (UNKNOWN_OUTCOME_CODES.contains(e.code())) {
+            if (UNKNOWN_OUTCOME_CODES.contains(e.code()) || e.code().startsWith("HTTP_5")) {
                 return ChargeOutcome.unknown("[" + e.code() + "] " + e.getMessage());
             }
             return ChargeOutcome.failed("[" + e.code() + "] " + e.getMessage(), null);
         }
+    }
+
+    /** An ambiguous attempt is queried, never blindly charged again with a new order number. */
+    private boolean reconcilePending(Subscription subscription, PaymentRecord record) {
+        try {
+            TossPaymentsClient.Payment payment = tossPaymentsClient.findByOrderId(record.getOrderId());
+            if (payment != null && payment.isDone() && matches(record, payment) && record.getPeriodStart() != null) {
+                store.completeApproval(record, payment);
+                return true;
+            }
+            if (payment != null && matchesIdentity(record, payment)
+                    && Set.of("ABORTED", "EXPIRED", "CANCELED").contains(payment.status())) {
+                store.markFailed(record, "결제 조회 결과: " + payment.status(), payment.paymentKey());
+                store.markPastDue(subscription.getId(), "결제가 완료되지 않았습니다.");
+            }
+        } catch (TossPaymentsException e) {
+            log.warn("Payment reconciliation pending (orderId={}, code={})", record.getOrderId(), e.code());
+        }
+        return false;
+    }
+
+    public boolean reconcilePendingPayment(String paymentId) {
+        PaymentRecord record = store.findPaymentById(paymentId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        Subscription subscription = store.findById(record.getSubscriptionId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!PaymentRecord.STATUS_PENDING.equals(record.getStatus())) return false;
+        return reconcilePending(subscription, record);
+    }
+
+    private static boolean matchesIdentity(PaymentRecord record, TossPaymentsClient.Payment payment) {
+        return record.getOrderId().equals(payment.orderId())
+                && record.getAmount() != null && record.getAmount() == payment.totalAmount()
+                && payment.paymentKey() != null && !payment.paymentKey().isBlank();
+    }
+
+    private static boolean matches(PaymentRecord record, TossPaymentsClient.Payment payment) {
+        return matchesIdentity(record, payment) && payment.approvedAt() != null;
     }
 
     static String customerKeyFor(String userId) {

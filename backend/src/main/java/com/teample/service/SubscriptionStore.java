@@ -59,6 +59,9 @@ public class SubscriptionStore {
         return subscriptionRepository.findById(subscriptionId);
     }
 
+    public Optional<PaymentRecord> findPaymentById(String id) { return paymentRecordRepository.findById(id); }
+    public List<PaymentRecord> stalePending(java.time.LocalDateTime before) { return paymentRecordRepository.findStalePending(before); }
+
     @Transactional(readOnly = true)
     public List<PaymentRecord> recentPayments(String userId) {
         return paymentRecordRepository.findTop20ByUserIdOrderByCreatedAtDesc(userId);
@@ -116,7 +119,7 @@ public class SubscriptionStore {
             subscription.setCurrentPeriodStart(now);
             subscription.setCurrentPeriodEnd(now);
         }
-        // 첫 결제 결과를 모르는 채로 끝나면(PENDING) 갱신 스케줄러가 1시간 뒤 같은 orderId로 다시 시도할 수 있게 둔다.
+        // 결과가 불명확하면 갱신 스케줄러가 기존 주문을 조회하여 대조한다.
         subscription.setNextBillingAt(now);
         subscription.setStatus(SubscriptionStatus.ACTIVE);
         return new BillingKeyApplied(subscriptionRepository.save(subscription), true);
@@ -153,8 +156,22 @@ public class SubscriptionStore {
     }
 
     @Transactional
+    public Subscription completeApproval(PaymentRecord record, TossPaymentsClient.Payment payment) {
+        PaymentRecord current = reload(record);
+        if (PaymentRecord.STATUS_DONE.equals(current.getStatus())) return requireSubscription(current.getSubscriptionId());
+        if (!PaymentRecord.STATUS_PENDING.equals(current.getStatus())) throw new IllegalStateException("Payment is no longer pending.");
+        markDone(current, payment);
+        return extendPeriod(current.getSubscriptionId(), current.getPeriodStart());
+    }
+
+    @Transactional
     public PaymentRecord markDone(PaymentRecord record, TossPaymentsClient.Payment payment) {
         PaymentRecord target = reload(record);
+        if (!payment.isDone() || !target.getOrderId().equals(payment.orderId())
+                || target.getAmount() == null || target.getAmount() != payment.totalAmount()
+                || payment.paymentKey() == null || payment.paymentKey().isBlank() || payment.approvedAt() == null) {
+            throw new IllegalArgumentException("Payment approval does not match the stored order.");
+        }
         target.setStatus(PaymentRecord.STATUS_DONE);
         target.setPaymentKey(payment.paymentKey());
         target.setApprovedAt(payment.approvedAt() == null ? LocalDateTime.now() : payment.approvedAt());
@@ -180,10 +197,11 @@ public class SubscriptionStore {
         LocalDateTime end = from.plusDays(PERIOD_DAYS);
         subscription.setCurrentPeriodStart(from);
         subscription.setCurrentPeriodEnd(end);
-        subscription.setNextBillingAt(end);
+        boolean canceled = subscription.getStatus() == SubscriptionStatus.CANCELED;
+        subscription.setNextBillingAt(canceled ? null : end);
         subscription.setFailedAttempts(0);
         subscription.setLastError(null);
-        subscription.setStatus(SubscriptionStatus.ACTIVE);
+        subscription.setStatus(canceled ? SubscriptionStatus.CANCELED : SubscriptionStatus.ACTIVE);
         Subscription saved = subscriptionRepository.save(subscription);
         planService.grantAtLeast(saved.getUserId(), PlanType.PREMIUM, end.plusDays(GRACE_DAYS),
                 "구독 결제 (" + saved.getCardCompany() + ")", PlanService.SUBSCRIPTION_GRANTER);
@@ -240,7 +258,7 @@ public class SubscriptionStore {
         if (record.getId() == null) {
             return record;
         }
-        return paymentRecordRepository.findById(record.getId()).orElse(record);
+        return paymentRecordRepository.findLockedById(record.getId()).orElse(record);
     }
 
     private static String truncate(String value, int max) {

@@ -1,6 +1,7 @@
 package com.teample.security;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -28,14 +29,24 @@ public class AdminTestAuthService {
     private final String adminPassword;
     private final Map<String, Deque<Instant>> failuresByClient = new ConcurrentHashMap<>();
 
+    @Autowired
     public AdminTestAuthService(
             @Value("${admin.test-enabled:false}") boolean enabled,
             @Value("${admin.test-id:}") String adminId,
-            @Value("${admin.test-password:}") String adminPassword
+            @Value("${admin.test-password:}") String adminPassword,
+            @Value("${spring.profiles.active:}") String activeProfiles
     ) {
+        if (enabled && java.util.Arrays.stream(activeProfiles.split(","))
+                .map(String::trim).anyMatch("prod"::equalsIgnoreCase)) {
+            throw new IllegalStateException("Admin test authentication cannot be enabled with the prod profile.");
+        }
         this.enabled = enabled;
         this.adminId = adminId == null ? "" : adminId.trim();
         this.adminPassword = adminPassword == null ? "" : adminPassword;
+    }
+
+    public AdminTestAuthService(boolean enabled, String adminId, String adminPassword) {
+        this(enabled, adminId, adminPassword, "");
     }
 
     public boolean isEnabled() {

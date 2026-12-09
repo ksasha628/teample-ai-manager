@@ -73,7 +73,8 @@ class ProjectServiceTest {
                 projectMemberRepository,
                 projectInvitationRepository,
                 transcriptionRepository,
-                mediaStorageService
+                mediaStorageService,
+                org.mockito.Mockito.mock(FileDeletionQueue.class)
         );
     }
 

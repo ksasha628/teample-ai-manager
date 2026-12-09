@@ -24,6 +24,7 @@ public class PrivacyLifecycleService {
     private final TranscriptionRepository transcriptions;
     private final ProjectService projectService;
     private final SecretCipher cipher;
+    private final FileDeletionQueue files;
     @PersistenceContext private EntityManager em;
     @Value("${app.privacy.deletion-enabled:false}") private boolean deletionEnabled;
     @Value("${app.privacy.result-retention-days:-1}") private int resultRetentionDays;
@@ -83,6 +84,16 @@ public class PrivacyLifecycleService {
         archivePayments(userId, account);
         for (String entity : List.of("UserPlan", "NotificationLog", "Subscription", "KakaoLink", "PaymentRecord"))
             em.createQuery("delete from " + entity + " e where e.userId = :user").setParameter("user", userId).executeUpdate();
+        // Keep only non-identifying aggregate metering records; never retain per-user/project linkage after withdrawal.
+        em.createQuery("update AiUsage u set u.userId=null, u.projectId=null, u.requestKey=null, u.inputFingerprint=null, u.resultId=null where u.userId=:user")
+                .setParameter("user", userId).executeUpdate();
+        em.createQuery("update StorageReservation s set s.userId='withdrawn' where s.userId=:user").setParameter("user", userId).executeUpdate();
+        em.createQuery("update SupportTicket t set t.userId='withdrawn', t.subject='[deleted]', t.message='[deleted]', t.reply=null, t.identityVerifiedAt=null where t.userId=:user")
+                .setParameter("user", userId).executeUpdate();
+        // Preserve financial amounts/status for reconciliation while removing direct identity and free-form text.
+        em.createQuery("update RefundRecord r set r.userId='withdrawn', r.actor='withdrawn', r.reason='[withdrawn]' where r.userId=:user")
+                .setParameter("user", userId).executeUpdate();
+        em.createQuery("delete from ServiceEvent e where e.userId=:user").setParameter("user", userId).executeUpdate();
         em.createQuery("update ProjectInvitation i set i.active = false, i.createdBy = :removed where i.createdBy = :user")
                 .setParameter("removed", "withdrawn").setParameter("user", userId).executeUpdate();
         em.createQuery("update Transcription t set t.createdBy = :removed where t.createdBy = :user")
@@ -140,6 +151,12 @@ public class PrivacyLifecycleService {
         if (!deletionEnabled) return;
         for (Project candidate : projects.findAll()) {
             Project project = em.find(Project.class, candidate.getId(), LockModeType.PESSIMISTIC_WRITE);
+            if (project.isDeleted() && project.getDeletedAt() != null
+                    && !project.getDeletedAt().plusDays(90).isAfter(AppClock.now())) {
+                queueProjectFiles(project.getId(), null);
+                projectService.permanentlyDelete(project.getId());
+                continue;
+            }
             boolean ended = project.getEndedAt() != null || project.hasEndDatePassed(AppClock.today());
             if (!ended) continue; // A live project in the trash remains restorable with its sources.
             if (project.getEndedAt() == null) project.setEndedAt(project.getEndDate().plusDays(1).atStartOfDay());
@@ -170,12 +187,33 @@ public class PrivacyLifecycleService {
     private void queueProjectFiles(String projectId, String accountId) {
         for (Transcription item : transcriptions.findByProjectIdOrderByCreatedAtDesc(projectId)) {
             if (item.getStoragePath() == null || item.getStoragePath().isBlank()) continue;
-            PrivacyFileJob job = new PrivacyFileJob(); job.setPath(item.getStoragePath()); job.setAccountId(accountId); em.persist(job);
+            files.enqueue(item.getStoragePath(), accountId);
         }
     }
     @Transactional(readOnly = true)
-    public List<PrivacyFileJob> files() { return em.createQuery("select j from PrivacyFileJob j", PrivacyFileJob.class).getResultList(); }
-    @Transactional public void fileCompleted(String id) { PrivacyFileJob job = em.find(PrivacyFileJob.class, id); if (job != null) em.remove(job); }
+    public List<PrivacyFileJob> files() {
+        return em.createQuery("select j from PrivacyFileJob j where j.nextAttemptAt is null or j.nextAttemptAt <= :now order by j.createdAt", PrivacyFileJob.class)
+                .setParameter("now", AppClock.now()).setMaxResults(100).getResultList();
+    }
+    @Transactional public void fileFailed(String id) {
+        PrivacyFileJob job = em.find(PrivacyFileJob.class, id, LockModeType.PESSIMISTIC_WRITE);
+        if (job == null) return;
+        job.setAttempts(job.getAttempts() + 1);
+        job.setLastAttemptAt(AppClock.now());
+        job.setLastError("FILE_DELETE_FAILED");
+        job.setNextAttemptAt(AppClock.now().plusMinutes(Math.min(1440, 1L << Math.min(job.getAttempts(), 10))));
+    }
+    @Transactional public void accountFailed(String userId, String stage) {
+        ServiceAccount account = em.find(ServiceAccount.class, userId, LockModeType.PESSIMISTIC_WRITE);
+        if (account == null) return;
+        account.setDeletionAttempts(account.getDeletionAttempts() + 1);
+        account.setDeletionLastAttemptAt(AppClock.now());
+        account.setDeletionLastError(stage);
+    }
+    @Transactional public void fileCompleted(String id) { PrivacyFileJob job = em.find(PrivacyFileJob.class, id); if (job != null) {
+        em.createQuery("delete from StorageReservation s where s.path=:path").setParameter("path", job.getPath()).executeUpdate();
+        em.remove(job);
+    } }
     @Transactional public void completeDeletion(String userId) {
         if (em.createQuery("select count(j) from PrivacyFileJob j where j.accountId = :user", Long.class).setParameter("user", userId).getSingleResult() > 0) return;
         ServiceAccount account = accounts.findById(userId).orElseThrow();

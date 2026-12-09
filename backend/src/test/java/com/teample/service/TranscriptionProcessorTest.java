@@ -33,6 +33,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class TranscriptionProcessorTest {
+    private static AiUsageService usage() { var usage = mock(AiUsageService.class); when(usage.claim(anyString())).thenReturn(true); return usage; }
 
     private static final Executor DIRECT = Runnable::run;
 
@@ -56,7 +57,7 @@ class TranscriptionProcessorTest {
         MediaConverter converter = mock(MediaConverter.class);
         when(converter.isAvailable()).thenReturn(false);
 
-        new TranscriptionProcessor(repository, storage, converter, provider, DIRECT, 1, 1, 600).process("tr-1");
+        new TranscriptionProcessor(repository, storage, converter, provider, DIRECT, 1, 1, 600, usage()).process("tr-1");
 
         assertThat(transcription.getStatus()).isEqualTo(TranscriptionStatus.COMPLETED);
         assertThat(transcription.getProviderJobId()).isEqualTo("job-1");
@@ -64,6 +65,30 @@ class TranscriptionProcessorTest {
         assertThat(transcription.getSegmentsJson()).contains("\"text\":\"안녕\"");
         assertThat(transcription.getCompletedAt()).isNotNull();
         verify(converter, never()).extractAudio(any());
+    }
+
+    @Test
+    void failedTemporaryConversionCleanupIsQueued(@TempDir Path tempDir) throws Exception {
+        MediaStorageService storage = new MediaStorageService(tempDir.toString());
+        Files.createDirectories(tempDir.resolve("2026-10"));
+        Path source = tempDir.resolve("2026-10/a.webm"); Files.write(source, new byte[]{1});
+        Path converted = tempDir.resolve("2026-10/a.converted.wav"); Files.createDirectory(converted);
+        Files.write(converted.resolve("held.tmp"), new byte[]{1});
+        var transcription = queued("2026-10/a.webm");
+        var repository = mock(TranscriptionRepository.class);
+        when(repository.findById("tr-1")).thenReturn(Optional.of(transcription));
+        when(repository.save(any(Transcription.class))).thenAnswer(inv -> inv.getArgument(0));
+        var provider = mock(SpeechToTextProvider.class);
+        when(provider.supportedExtensions()).thenReturn(Set.of("mp3"));
+        when(provider.submit(any(), anyString(), any())).thenReturn("job-temp");
+        when(provider.poll("job-temp")).thenReturn(SpeechToTextProvider.PollResult.completed(List.of(), 1000L));
+        var converter = mock(MediaConverter.class);
+        when(converter.isAvailable()).thenReturn(true);
+        when(converter.extractAudio(source)).thenReturn(converted);
+        when(converter.probeDurationMs(converted)).thenReturn(1000L);
+        var queue = mock(FileDeletionQueue.class);
+        new TranscriptionProcessor(repository, storage, converter, provider, DIRECT, 1, 1, 600, usage(), queue, mock(ServiceEvents.class)).process("tr-1");
+        verify(queue).enqueue("2026-10/a.converted.wav");
     }
 
     @Test
@@ -80,7 +105,7 @@ class TranscriptionProcessorTest {
         MediaConverter converter = mock(MediaConverter.class);
         when(converter.isAvailable()).thenReturn(false);
 
-        new TranscriptionProcessor(repository, storage, converter, provider, DIRECT, 1, 1, 600).process("tr-1");
+        new TranscriptionProcessor(repository, storage, converter, provider, DIRECT, 1, 1, 600, usage()).process("tr-1");
 
         assertThat(transcription.getStatus()).isEqualTo(TranscriptionStatus.FAILED);
         assertThat(transcription.getErrorMessage()).contains("ffmpeg");
@@ -101,7 +126,7 @@ class TranscriptionProcessorTest {
         SpeechToTextProvider provider = mock(SpeechToTextProvider.class);
         when(provider.poll(eq("job-9"))).thenReturn(SpeechToTextProvider.PollResult.failed("quota exceeded"));
 
-        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600).process("tr-1");
+        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600, usage()).process("tr-1");
 
         assertThat(transcription.getStatus()).isEqualTo(TranscriptionStatus.FAILED);
         assertThat(transcription.getErrorMessage()).contains("STT 처리에 실패").doesNotContain("quota exceeded");
@@ -125,7 +150,7 @@ class TranscriptionProcessorTest {
                 .thenThrow(new SpeechToTextProvider.SpeechToTextException("502"))
                 .thenReturn(SpeechToTextProvider.PollResult.completed(List.of(new TranscriptSegment("0", 0, 1, "a")), 1L));
 
-        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600).process("tr-1");
+        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600, usage()).process("tr-1");
 
         assertThat(transcription.getStatus()).isEqualTo(TranscriptionStatus.COMPLETED);
         verify(provider, times(5)).poll("job-9");
@@ -143,7 +168,7 @@ class TranscriptionProcessorTest {
         SpeechToTextProvider provider = mock(SpeechToTextProvider.class);
         when(provider.poll("job-9")).thenThrow(new SpeechToTextProvider.SpeechToTextException("STT down"));
 
-        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600).process("tr-1");
+        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600, usage()).process("tr-1");
 
         assertThat(transcription.getStatus()).isEqualTo(TranscriptionStatus.FAILED);
         assertThat(transcription.getErrorMessage()).contains("음성 인식 처리에 실패").doesNotContain("STT down");
@@ -163,7 +188,7 @@ class TranscriptionProcessorTest {
         when(provider.poll("job-9")).thenThrow(new SpeechToTextProvider.SpeechToTextException(
                 "전사 상태 조회이(가) 중단되었습니다.", new InterruptedException()));
         TranscriptionProcessor processor =
-                new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600);
+                new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600, usage());
 
         try {
             processor.process("tr-1");
@@ -197,7 +222,7 @@ class TranscriptionProcessorTest {
         when(provider.poll("job-9")).thenReturn(SpeechToTextProvider.PollResult.completed(
                 List.of(new TranscriptSegment("0", 0, 1, "a")), 1L));
 
-        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600).process("tr-1");
+        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600, usage()).process("tr-1");
 
         verify(repository, never()).save(any());
     }
@@ -223,7 +248,7 @@ class TranscriptionProcessorTest {
         when(provider.poll("job-9")).thenReturn(SpeechToTextProvider.PollResult.completed(
                 List.of(new TranscriptSegment("0", 0, 1, "a")), 1L));
 
-        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600).process("tr-1");
+        new TranscriptionProcessor(repository, storage, mock(MediaConverter.class), provider, DIRECT, 1, 1, 600, usage()).process("tr-1");
 
         assertThat(saved).containsExactly(fresh);
         assertThat(fresh.getStatus()).isEqualTo(TranscriptionStatus.COMPLETED);
@@ -251,7 +276,7 @@ class TranscriptionProcessorTest {
             submitted.add(task);
         };
         TranscriptionProcessor processor = new TranscriptionProcessor(
-                repository, storage, mock(MediaConverter.class), mock(SpeechToTextProvider.class), executor, 1, 1, 600);
+                repository, storage, mock(MediaConverter.class), mock(SpeechToTextProvider.class), executor, 1, 1, 600, usage());
 
         processor.resumeUnfinished();
         assertThat(submitted).hasSize(2);

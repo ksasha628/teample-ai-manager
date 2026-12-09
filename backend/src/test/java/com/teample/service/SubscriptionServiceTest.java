@@ -71,9 +71,9 @@ class SubscriptionServiceTest {
     void confirmIssuesBillingKeyChargesFirstMonthAndGrantsPremium() throws Exception {
         Fixture f = new Fixture(true);
         when(f.toss.issueBillingKey("auth-1", CUSTOMER_KEY))
-                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", "tpl-x", "신한", "1234-****"));
+                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", CUSTOMER_KEY, "신한", "1234-****"));
         when(f.toss.chargeBilling(eq("bk-1"), any()))
-                .thenReturn(new TossPaymentsClient.Payment("pk-1", "sub-1", "DONE", 4900, LocalDateTime.now()));
+                .thenAnswer(inv -> new TossPaymentsClient.Payment("pk-1", ((TossPaymentsClient.BillingCharge) inv.getArgument(1)).orderId(), "DONE", 4900, LocalDateTime.now()));
 
         SubscriptionResponse response = f.service.confirm(user, "auth-1", CUSTOMER_KEY);
 
@@ -94,7 +94,7 @@ class SubscriptionServiceTest {
     void confirmCreatesPendingRecordWithDeterministicOrderIdBeforeCallingToss() throws Exception {
         Fixture f = new Fixture(true);
         when(f.toss.issueBillingKey(anyString(), anyString()))
-                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", "tpl-x", "신한", "1234"));
+                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", CUSTOMER_KEY, "신한", "1234"));
         AtomicReference<String> statusWhenCharged = new AtomicReference<>();
         AtomicReference<String> chargedOrderId = new AtomicReference<>();
         when(f.toss.chargeBilling(eq("bk-1"), any())).thenAnswer(inv -> {
@@ -143,7 +143,7 @@ class SubscriptionServiceTest {
     void failedFirstChargeReturns402PersistsPastDueAndDoesNotGrant() throws Exception {
         Fixture f = new Fixture(true);
         when(f.toss.issueBillingKey(anyString(), anyString()))
-                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", "tpl-x", "신한", "1234"));
+                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", CUSTOMER_KEY, "신한", "1234"));
         when(f.toss.chargeBilling(eq("bk-1"), any()))
                 .thenThrow(new TossPaymentsClient.TossPaymentsException("REJECT_CARD", "한도 초과"));
 
@@ -167,7 +167,7 @@ class SubscriptionServiceTest {
     void networkErrorLeavesRecordPendingAndReturns502WithoutSecondCharge() throws Exception {
         Fixture f = new Fixture(true);
         when(f.toss.issueBillingKey(anyString(), anyString()))
-                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", "tpl-x", "신한", "1234"));
+                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", CUSTOMER_KEY, "신한", "1234"));
         when(f.toss.chargeBilling(eq("bk-1"), any()))
                 .thenThrow(new TossPaymentsClient.TossPaymentsException("NETWORK_ERROR", "timeout"));
 
@@ -191,10 +191,10 @@ class SubscriptionServiceTest {
         when(f.toss.issueBillingKey(anyString(), anyString())).thenAnswer(inv -> {
             tossEntered.countDown();
             release.await(5, TimeUnit.SECONDS);
-            return new TossPaymentsClient.BillingKey("bk-1", "tpl-x", "신한", "1234");
+            return new TossPaymentsClient.BillingKey("bk-1", CUSTOMER_KEY, "신한", "1234");
         });
         when(f.toss.chargeBilling(eq("bk-1"), any()))
-                .thenReturn(new TossPaymentsClient.Payment("pk-1", "o", "DONE", 4900, LocalDateTime.now()));
+                .thenAnswer(inv -> new TossPaymentsClient.Payment("pk-1", ((TossPaymentsClient.BillingCharge) inv.getArgument(1)).orderId(), "DONE", 4900, LocalDateTime.now()));
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
@@ -243,7 +243,7 @@ class SubscriptionServiceTest {
         when(f.subscriptions.findByStatusAndNextBillingAtLessThanEqual(eq(SubscriptionStatus.ACTIVE), any()))
                 .thenReturn(List.of(ok, failing));
         when(f.toss.chargeBilling(eq("bk-1"), any()))
-                .thenReturn(new TossPaymentsClient.Payment("pk-2", "o", "DONE", 4900, LocalDateTime.now()));
+                .thenAnswer(inv -> new TossPaymentsClient.Payment("pk-2", ((TossPaymentsClient.BillingCharge) inv.getArgument(1)).orderId(), "DONE", 4900, LocalDateTime.now()));
         when(f.toss.chargeBilling(eq("bk-fail"), any()))
                 .thenThrow(new TossPaymentsClient.TossPaymentsException("INVALID_CARD", "카드 오류"));
 
@@ -284,6 +284,36 @@ class SubscriptionServiceTest {
 
         assertThat(f.service.renewDueSubscriptions()).isZero();
         verify(f.toss, never()).chargeBilling(anyString(), any());
+    }
+
+    @Test
+    void mismatchedApprovalIsLeftPendingWithoutGrantingPremium() throws Exception {
+        Fixture f = new Fixture(true);
+        when(f.toss.issueBillingKey(anyString(), anyString()))
+                .thenReturn(new TossPaymentsClient.BillingKey("bk-1", CUSTOMER_KEY, "card", "1234"));
+        when(f.toss.chargeBilling(anyString(), any()))
+                .thenReturn(new TossPaymentsClient.Payment("pk-1", "wrong-order", "DONE", 1, LocalDateTime.now()));
+        assertThatThrownBy(() -> f.service.confirm(user, "auth-1", CUSTOMER_KEY)).hasMessageContaining("502");
+        verify(f.plans, never()).grantAtLeast(anyString(), any(), any(), anyString(), anyString());
+        ArgumentCaptor<PaymentRecord> records = ArgumentCaptor.forClass(PaymentRecord.class);
+        verify(f.payments).save(records.capture());
+        assertThat(records.getValue().getStatus()).isEqualTo(PaymentRecord.STATUS_PENDING);
+    }
+
+    @Test
+    void oldPendingPaymentIsReconciledWithoutAnotherCharge() throws Exception {
+        Fixture f = new Fixture(true);
+        var due = f.register(active(LocalDateTime.now().minusHours(2)));
+        due.setNextBillingAt(due.getCurrentPeriodEnd());
+        var record = PaymentRecord.builder().id("pending").subscriptionId(due.getId())
+                .userId(user.authUserId()).orderId("old-order").amount(4900).status("PENDING")
+                .periodStart(due.getCurrentPeriodEnd()).createdAt(LocalDateTime.now().minusDays(2)).build();
+        when(f.subscriptions.findByStatusAndNextBillingAtLessThanEqual(eq(SubscriptionStatus.ACTIVE), any())).thenReturn(List.of(due));
+        when(f.payments.findFirstBySubscriptionIdAndStatusOrderByCreatedAtDesc(due.getId(), "PENDING")).thenReturn(Optional.of(record));
+        when(f.toss.findByOrderId("old-order")).thenReturn(new TossPaymentsClient.Payment("pk-old", "old-order", "DONE", 4900, LocalDateTime.now()));
+        assertThat(f.service.renewDueSubscriptions()).isEqualTo(1);
+        verify(f.toss, never()).chargeBilling(anyString(), any());
+        verify(f.plans).grantAtLeast(eq(user.authUserId()), eq(PlanType.PREMIUM), any(), anyString(), eq("subscription"));
     }
 
     private Subscription active(LocalDateTime periodEnd) {

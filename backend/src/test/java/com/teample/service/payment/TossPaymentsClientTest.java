@@ -18,6 +18,8 @@ class TossPaymentsClientTest {
         assertThat(test.isTestMode()).isTrue();
         assertThat(test.clientKey()).isEqualTo("test_gck_a");
         assertThat(new TossPaymentsClient("x", "live_ck", "live_sk").isTestMode()).isFalse();
+        assertThat(new TossPaymentsClient("x", "live_ck", "live_sk").isConfigured()).isFalse();
+        assertThat(new TossPaymentsClient("x", "live_ck", "live_sk", "store_123").isConfigured()).isTrue();
     }
 
     @Test
@@ -52,11 +54,12 @@ class TossPaymentsClientTest {
         TossPaymentsClient client = new TossPaymentsClient("x", "c", "s");
 
         TossPaymentsClient.Payment payment = client.parsePayment(objectMapper.readTree(
-                "{\"paymentKey\":\"pk\",\"orderId\":\"o\",\"status\":\"DONE\",\"totalAmount\":4900,\"approvedAt\":\"2026-10-01T09:10:00+09:00\"}"));
+                "{\"paymentKey\":\"pk\",\"orderId\":\"o\",\"status\":\"DONE\",\"totalAmount\":4900,\"approvedAt\":\"2026-10-01T09:10:00+09:00\",\"mId\":\"store_123\"}"));
 
         assertThat(payment.isDone()).isTrue();
         assertThat(payment.totalAmount()).isEqualTo(4900);
         assertThat(payment.approvedAt()).isNotNull();
         assertThat(payment.approvedAt().getHour()).isEqualTo(9);
+        assertThat(payment.mId()).isEqualTo("store_123");
     }
 }

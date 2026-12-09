@@ -218,7 +218,7 @@ class TranscriptionServiceTest {
             when(provider.supportedExtensions()).thenReturn(Set.of("mp3", "mp4"));
             service = new TranscriptionService(
                     transcriptionRepository, projectRepository, projectMemberService, planService,
-                    new MediaStorageService(tempDir.toString()), provider, processor, minutesService, 100);
+                    new MediaStorageService(tempDir.toString()), provider, processor, minutesService, 100, mock(FileDeletionQueue.class), mock(StorageQuotaService.class));
         }
     }
 }

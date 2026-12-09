@@ -33,6 +33,7 @@ public class MinutesController {
 
     private final MinutesService minutesService;
     private final ProjectMemberService projectMemberService;
+    private final com.teample.service.MeteredMinutesService meteredMinutes;
 
     @GetMapping
     public ResponseEntity<List<MinutesSummary>> listMinutes(
@@ -51,7 +52,10 @@ public class MinutesController {
             HttpServletRequest servletRequest
     ) {
         projectMemberService.ensureProjectMember(projectId, authenticatedUser(servletRequest), isAdmin(servletRequest));
-        return ResponseEntity.ok(minutesService.create(projectId, request, idempotencyKey));
+        return ResponseEntity.ok(meteredMinutes.generate(projectId,
+                request.getMeetingDate() + "\n" + request.getRawText(), idempotencyKey,
+                authenticatedUser(servletRequest), isAdmin(servletRequest),
+                () -> minutesService.create(projectId, request, idempotencyKey)));
     }
 
     @GetMapping("/{id}")

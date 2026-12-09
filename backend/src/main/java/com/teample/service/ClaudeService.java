@@ -36,6 +36,7 @@ public class ClaudeService {
         if (apiKey != null && !apiKey.isBlank()) {
             client = AnthropicOkHttpClient.builder()
                     .apiKey(apiKey)
+                    .maxRetries(0)
                     .build();
         }
     }
@@ -66,6 +67,7 @@ public class ClaudeService {
                 .build();
 
         Message message = client.messages().create(params);
+        AiUsageContext.record(message.usage().inputTokens(), message.usage().outputTokens());
 
         StringBuilder sb = new StringBuilder();
         message.content().forEach(block ->

@@ -38,6 +38,8 @@ import java.util.List;
 public class TranscriptionController {
 
     private final TranscriptionService transcriptionService;
+    private final com.teample.service.MeteredMinutesService meteredMinutes;
+    private final ProjectMemberService projectMemberService;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<TranscriptionResponse> upload(
@@ -86,9 +88,11 @@ public class TranscriptionController {
             @Valid @RequestBody TranscriptionMinutesRequest body,
             HttpServletRequest request
     ) {
-        return transcriptionService.createMinutes(projectId, id, body.title(), body.meetingDate(), authenticatedUser(request), isAdmin(request))
-                .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+        projectMemberService.ensureProjectMember(projectId, authenticatedUser(request), isAdmin(request));
+        return ResponseEntity.ok(meteredMinutes.generate(projectId, "transcription:" + id, "transcription:" + id,
+                authenticatedUser(request), isAdmin(request),
+                () -> transcriptionService.createMinutes(projectId, id, body.title(), body.meetingDate(), authenticatedUser(request), isAdmin(request))
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND))));
     }
 
     @GetMapping("/{id}/audio")

@@ -53,7 +53,11 @@ public class TranscriptionProcessor {
     /** 지금 이 인스턴스에서 처리 중인 전사 ID. 재디스패치가 같은 작업을 두 번 돌리지 않게 막는다. */
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final long premiumMonthlyMinutes;
+    private final AiUsageService usage;
+    private final FileDeletionQueue fileDeletionQueue;
+    private final ServiceEvents events;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public TranscriptionProcessor(
             TranscriptionRepository transcriptionRepository,
             MediaStorageService mediaStorageService,
@@ -62,9 +66,13 @@ public class TranscriptionProcessor {
             @Qualifier(AsyncConfig.TRANSCRIPTION_EXECUTOR) Executor executor,
             @Value("${stt.poll-interval-seconds:5}") long pollIntervalSeconds,
             @Value("${stt.max-wait-minutes:120}") long maxWaitMinutes,
-            @Value("${app.plan.premium-monthly-minutes:600}") long premiumMonthlyMinutes
+            @Value("${app.plan.premium-monthly-minutes:-1}") long premiumMonthlyMinutes,
+            AiUsageService usage, FileDeletionQueue fileDeletionQueue, ServiceEvents events
     ) {
         this.premiumMonthlyMinutes = premiumMonthlyMinutes;
+        this.usage = usage;
+        this.fileDeletionQueue = fileDeletionQueue;
+        this.events = events;
         this.transcriptionRepository = transcriptionRepository;
         this.mediaStorageService = mediaStorageService;
         this.mediaConverter = mediaConverter;
@@ -72,6 +80,13 @@ public class TranscriptionProcessor {
         this.executor = executor;
         this.pollInterval = Duration.ofSeconds(Math.max(pollIntervalSeconds, 1));
         this.maxWait = Duration.ofMinutes(Math.max(maxWaitMinutes, 1));
+    }
+
+    TranscriptionProcessor(TranscriptionRepository transcriptionRepository, MediaStorageService mediaStorageService,
+            MediaConverter mediaConverter, SpeechToTextProvider provider, Executor executor, long pollIntervalSeconds,
+            long maxWaitMinutes, long premiumMonthlyMinutes, AiUsageService usage) {
+        this(transcriptionRepository, mediaStorageService, mediaConverter, provider, executor, pollIntervalSeconds,
+                maxWaitMinutes, premiumMonthlyMinutes, usage, null, null);
     }
 
     @Async(AsyncConfig.TRANSCRIPTION_EXECUTOR)
@@ -184,8 +199,13 @@ public class TranscriptionProcessor {
                 }
             }
             ensureWithinMonthlyQuota(transcription);
+            String usageId = RuntimeLock.hash("stt:" + transcription.getId());
+            usage.reserve(usageId, transcription.getCreatedBy(), transcription.getProject().getId(), null, "STT", 0,
+                    transcription.getDurationMs() == null ? 0 : transcription.getDurationMs(), true);
+            if (!usage.claim(usageId)) throw new IOException("전사 승인 여부 확인이 필요한 요청입니다. 고객지원으로 문의해 주세요.");
             String jobId = provider.submit(upload, upload.getFileName().toString(),
                     new SpeechToTextProvider.TranscriptionOptions(transcription.getLanguage(), transcription.getExpectedSpeakers()));
+            usage.providerJob(usageId, jobId);
             transcription.setProviderJobId(jobId);
             saveFresh(transcription);
             return jobId;
@@ -194,6 +214,16 @@ public class TranscriptionProcessor {
                 try {
                     Files.deleteIfExists(upload);
                 } catch (IOException ignored) {
+                    try {
+                        Path base = mediaStorageService.baseDir().toAbsolutePath().normalize();
+                        Path failed = upload.toAbsolutePath().normalize();
+                        if (fileDeletionQueue != null && failed.startsWith(base))
+                            fileDeletionQueue.enqueue(base.relativize(failed).toString().replace('\\', '/'));
+                        else if (events != null)
+                            events.emit("temp-file-delete:" + RuntimeLock.hash(failed.toString()), null, "STORAGE", "Temporary audio cleanup failed.");
+                    } catch (RuntimeException enqueueFailure) {
+                        log.error("Temporary transcription file cleanup could not be queued");
+                    }
                     // 변환 임시 파일 삭제 실패는 무시한다.
                 }
             }
@@ -215,6 +245,7 @@ public class TranscriptionProcessor {
         // 자기 자신의 길이는 이미 저장돼 합계에 포함돼 있을 수 있으므로 빼고 계산한다.
         long othersMs = Math.max(0, usedMs - durationMs);
         long limitMs = premiumMonthlyMinutes * 60_000L;
+        if (premiumMonthlyMinutes <= 0) throw new IOException("Premium transcription limit is not configured.");
         if (othersMs + durationMs > limitMs) {
             long remainingMinutes = Math.max(0, (limitMs - othersMs) / 60_000L);
             throw new IOException("이번 달 남은 전사 시간(" + remainingMinutes + "분)보다 긴 파일입니다. 더 짧은 파일을 올리거나 다음 달에 다시 시도해 주세요.");
@@ -272,17 +303,20 @@ public class TranscriptionProcessor {
             transcription.setDurationMs(result.durationMs());
         }
         transcription.setStatus(TranscriptionStatus.COMPLETED);
+        usage.finish(RuntimeLock.hash("stt:" + transcription.getId()), jobIdFor(transcription), true);
         transcription.setErrorMessage(null);
         transcription.setCompletedAt(LocalDateTime.now());
         saveFresh(transcription);
     }
 
     private void fail(Transcription transcription, String message) {
+        usage.finish(RuntimeLock.hash("stt:" + transcription.getId()), transcription.getProviderJobId(), false);
         transcription.setStatus(TranscriptionStatus.FAILED);
         transcription.setErrorMessage(message == null ? "알 수 없는 오류" : truncate(message, 2000));
         transcription.setCompletedAt(LocalDateTime.now());
         saveFresh(transcription);
     }
+    private String jobIdFor(Transcription transcription) { return transcription.getProviderJobId(); }
 
     private void markProcessing(Transcription transcription) {
         if (transcription.getStatus() != TranscriptionStatus.PROCESSING) {
