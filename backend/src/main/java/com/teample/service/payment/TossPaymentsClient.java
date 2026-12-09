@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -37,19 +38,27 @@ public class TossPaymentsClient {
     private final String baseUrl;
     private final String clientKey;
     private final String secretKey;
+    private final String merchantId;
 
+    @Autowired
     public TossPaymentsClient(
             @Value("${payments.toss.base-url:https://api.tosspayments.com}") String baseUrl,
             @Value("${payments.toss.client-key:}") String clientKey,
-            @Value("${payments.toss.secret-key:}") String secretKey
+            @Value("${payments.toss.secret-key:}") String secretKey,
+            @Value("${payments.toss.merchant-id:}") String merchantId
     ) {
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.clientKey = clientKey == null ? "" : clientKey.trim();
         this.secretKey = secretKey == null ? "" : secretKey.trim();
+        this.merchantId = merchantId == null ? "" : merchantId.trim();
+    }
+
+    public TossPaymentsClient(String baseUrl, String clientKey, String secretKey) {
+        this(baseUrl, clientKey, secretKey, "");
     }
 
     public boolean isConfigured() {
-        return !clientKey.isBlank() && !secretKey.isBlank();
+        return !clientKey.isBlank() && !secretKey.isBlank() && (isTestMode() || !merchantId.isBlank());
     }
 
     /** 프론트 SDK 초기화에 쓰는 공개 키. 시크릿 키는 절대 내보내지 않는다. */
@@ -82,17 +91,23 @@ public class TossPaymentsClient {
             body.put("customerName", charge.customerName());
         }
         JsonNode root = post("/v1/billing/" + billingKey, body, BILLING_TIMEOUT);
-        return parsePayment(root);
+        return verifyMerchant(parsePayment(root));
     }
 
     public Payment findByOrderId(String orderId) throws TossPaymentsException {
         String encoded = java.net.URLEncoder.encode(orderId, StandardCharsets.UTF_8).replace("+", "%20");
-        return parsePayment(request("/v1/payments/orders/" + encoded, null, Duration.ofSeconds(30)));
+        return verifyMerchant(parsePayment(request("/v1/payments/orders/" + encoded, null, Duration.ofSeconds(30))));
     }
     public Payment cancel(String paymentKey, String reason, String idempotencyKey) throws TossPaymentsException {
         ObjectNode body = objectMapper.createObjectNode(); body.put("cancelReason", reason);
-        return parsePayment(request("/v1/payments/" + java.net.URLEncoder.encode(paymentKey, StandardCharsets.UTF_8)
-                .replace("+", "%20") + "/cancel", body, BILLING_TIMEOUT, idempotencyKey));
+        return verifyMerchant(parsePayment(request("/v1/payments/" + java.net.URLEncoder.encode(paymentKey, StandardCharsets.UTF_8)
+                .replace("+", "%20") + "/cancel", body, BILLING_TIMEOUT, idempotencyKey)));
+    }
+
+    private Payment verifyMerchant(Payment payment) throws TossPaymentsException {
+        if (!merchantId.isBlank() && !merchantId.equals(payment.mId()))
+            throw new TossPaymentsException("MERCHANT_MISMATCH", "Payment response merchant does not match configured merchant.");
+        return payment;
     }
 
     BillingKey parseBillingKey(JsonNode root) throws TossPaymentsException {
@@ -112,7 +127,8 @@ public class TossPaymentsClient {
                 root.path("orderId").asText(""),
                 root.path("status").asText(""),
                 root.path("totalAmount").asInt(0),
-                parseDateTime(root.path("approvedAt").asText(null))
+                parseDateTime(root.path("approvedAt").asText(null)),
+                root.path("mId").asText("")
         );
     }
 
@@ -204,7 +220,10 @@ public class TossPaymentsClient {
     ) {
     }
 
-    public record Payment(String paymentKey, String orderId, String status, int totalAmount, LocalDateTime approvedAt) {
+    public record Payment(String paymentKey, String orderId, String status, int totalAmount, LocalDateTime approvedAt, String mId) {
+        public Payment(String paymentKey, String orderId, String status, int totalAmount, LocalDateTime approvedAt) {
+            this(paymentKey, orderId, status, totalAmount, approvedAt, "");
+        }
         public boolean isDone() {
             return "DONE".equalsIgnoreCase(status);
         }

@@ -23,12 +23,26 @@ public class RuntimeMaintenance {
     @Value("${app.operations.webhook-url:}") private String webhook;
     @Value("${app.support.retention-days:-1}") private int supportRetentionDays;
     @Value("${app.ai.usage-retention-days:-1}") private int aiUsageRetentionDays;
+    @Value("${app.ai.stale-running-minutes:30}") private int aiStaleRunningMinutes;
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     @Scheduled(fixedDelayString="${app.operations.sweep-ms:60000}",initialDelayString="${app.operations.sweep-ms:60000}")
     public void sweep() {
         var tx=new TransactionTemplate(manager);
         List<String[]> notices=tx.execute(status -> {
             List<String[]> result=new ArrayList<>();
+            LocalDateTime staleBefore = AppClock.now().minusMinutes(Math.max(1, aiStaleRunningMinutes));
+            List<AiUsage> abandonedAi = em.createQuery("select u from AiUsage u where u.status='RUNNING' and u.createdAt < :before", AiUsage.class)
+                    .setParameter("before", staleBefore).setMaxResults(100).getResultList();
+            for (AiUsage usage : abandonedAi) {
+                usage.setStatus("FAILED");
+                usage.setReservedMicros(0);
+                usage.setResultId(null);
+                result.add(new String[]{"ai-reservation-released:" + usage.getId(), null, "AI_RECOVERY", "An AI request stopped before provider submission; its reserved budget was released."});
+            }
+            List<AiUsage> unresolvedAi = em.createQuery("select u from AiUsage u where u.status in ('SUBMITTED','UNKNOWN') and u.createdAt < :before", AiUsage.class)
+                    .setParameter("before", AppClock.now().minusHours(2)).setMaxResults(100).getResultList();
+            for (AiUsage usage : unresolvedAi)
+                result.add(new String[]{"ai-reconcile:" + usage.getId(), null, "AI_RECONCILIATION", "An AI provider result remains unresolved; verify provider usage before settling reserved cost."});
             for(var p:em.createQuery("select p from PaymentRecord p where p.status='PENDING' and p.createdAt < :before",PaymentRecord.class)
                     .setParameter("before",AppClock.now().minusHours(1)).getResultList())
                 result.add(new String[]{"payment-pending:"+p.getId(),null,"PAYMENT_PENDING","Payment result requires operator reconciliation."});

@@ -1131,7 +1131,7 @@ Content-Type: application/json
 
 | 변수 | 설명 |
 | --- | --- |
-| `TOSS_CLIENT_KEY`, `TOSS_SECRET_KEY` | 없으면 문서용 '결제창/API 개별연동' 테스트 키(`test_ck_D5Ge…`, `test_sk_zXLk…`)를 사용. 결제위젯용 `test_gck_/test_gsk_` 키는 빌링 API에서 `NOT_FOUND_MERCHANT`가 남. 개발자센터 가입(이메일만) 후 자기 테스트 키로 바꾸면 개발자센터에서 결제 내역을 볼 수 있음 |
+| `TOSS_CLIENT_KEY`, `TOSS_SECRET_KEY`, `TOSS_MERCHANT_ID` | 결제 키와 가맹점 ID를 환경변수로 설정한다. 기본값은 비어 있으며, 미설정 시 결제 API를 사용할 수 없다. 테스트/운영 키와 가맹점 ID는 같은 Toss 상점에 속해야 한다. |
 | `PREMIUM_PRICE_KRW` | 월 요금. 기본 4900 |
 | `FRONTEND_BASE_URL` | 카카오 메시지 링크에 쓰는 프론트 주소. 기본 `http://localhost:3000` |
 | `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET` | 카카오 앱 REST API 키(필수), 클라이언트 시크릿(앱에서 켰을 때만) |

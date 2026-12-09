@@ -90,6 +90,10 @@ public class PrivacyLifecycleService {
         em.createQuery("update StorageReservation s set s.userId='withdrawn' where s.userId=:user").setParameter("user", userId).executeUpdate();
         em.createQuery("update SupportTicket t set t.userId='withdrawn', t.subject='[deleted]', t.message='[deleted]', t.reply=null, t.identityVerifiedAt=null where t.userId=:user")
                 .setParameter("user", userId).executeUpdate();
+        // Preserve financial amounts/status for reconciliation while removing direct identity and free-form text.
+        em.createQuery("update RefundRecord r set r.userId='withdrawn', r.actor='withdrawn', r.reason='[withdrawn]' where r.userId=:user")
+                .setParameter("user", userId).executeUpdate();
+        em.createQuery("delete from ServiceEvent e where e.userId=:user").setParameter("user", userId).executeUpdate();
         em.createQuery("update ProjectInvitation i set i.active = false, i.createdBy = :removed where i.createdBy = :user")
                 .setParameter("removed", "withdrawn").setParameter("user", userId).executeUpdate();
         em.createQuery("update Transcription t set t.createdBy = :removed where t.createdBy = :user")

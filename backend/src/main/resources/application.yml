@@ -69,7 +69,7 @@ app:
     sweep-ms: ${PRIVACY_SWEEP_MS:60000}
   frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:3000}
   # 쉼표로 구분한 정확한 Origin 목록. 와일드카드는 쓰지 않는다.
-  cors-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  cors-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
   plan:
     premium-monthly-minutes: ${PREMIUM_MONTHLY_MINUTES:-1}
     premium-price-krw: ${PREMIUM_PRICE_KRW:4900}
@@ -97,14 +97,15 @@ stt:
     client-secret: ${RTZR_CLIENT_SECRET:}
     model-name: ${RTZR_MODEL_NAME:sommers}
 
-# 토스페이먼츠 자동결제(빌링). 기본값은 문서용 '결제창/API 개별연동' 테스트 키(test_ck/test_sk)로 빌링 API가 된다.
+# Toss billing credentials are intentionally unset by default.
 # 결제위젯용 test_gck/test_gsk 키는 빌링에 쓰면 NOT_FOUND_MERCHANT가 난다.
 payments:
   toss:
     webhook-secret: ${TOSS_WEBHOOK_SECRET:}
     base-url: ${TOSS_BASE_URL:https://api.tosspayments.com}
-    client-key: ${TOSS_CLIENT_KEY:test_ck_D5GePWvyJnrK0W0k6q8gLzN97Eoq}
-    secret-key: ${TOSS_SECRET_KEY:test_sk_zXLkKEypNArWmo50nX3lmeaxYG5R}
+    client-key: ${TOSS_CLIENT_KEY:}
+    secret-key: ${TOSS_SECRET_KEY:}
+    merchant-id: ${TOSS_MERCHANT_ID:}
 
 # 카카오 로그인(REST API 키) + 카카오톡 "나에게 보내기" 메시지
 kakao:

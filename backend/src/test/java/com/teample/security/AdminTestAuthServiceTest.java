@@ -22,6 +22,14 @@ class AdminTestAuthServiceTest {
     }
 
     @Test
+    void testAdminCredentialsCannotBeEnabledInProductionProfile() {
+        assertThatThrownBy(() -> new AdminTestAuthService(true, "admin", STRONG, "staging,prod"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cannot be enabled");
+        assertThat(new AdminTestAuthService(true, "admin", STRONG, "dev").isEnabled()).isTrue();
+    }
+
+    @Test
     void requiresNonBlankIdAndTwelveCharacterPassword() {
         assertThat(new AdminTestAuthService(true, "", STRONG).matches("", STRONG)).isFalse();
         assertThat(new AdminTestAuthService(true, "admin", "1234").matches("admin", "1234")).isFalse();
