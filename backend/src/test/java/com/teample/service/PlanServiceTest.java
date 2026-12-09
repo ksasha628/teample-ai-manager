@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PlanServiceTest {
+    private final AiUsageService usage = mock(AiUsageService.class);
 
     private final AuthenticatedUser user = new AuthenticatedUser("user-1", "박규남", "gyunam@example.com");
 
@@ -31,7 +32,7 @@ class PlanServiceTest {
         UserPlanRepository plans = mock(UserPlanRepository.class);
         TranscriptionRepository transcriptions = mock(TranscriptionRepository.class);
         when(plans.findById("user-1")).thenReturn(Optional.empty());
-        PlanService service = new PlanService(plans, transcriptions, 600, "");
+        PlanService service = new PlanService(plans, transcriptions, 600, "", usage);
 
         PlanService.PlanSnapshot snapshot = service.resolve(user, false);
 
@@ -49,7 +50,7 @@ class PlanServiceTest {
         when(plans.findById("user-1")).thenReturn(Optional.of(UserPlan.builder()
                 .userId("user-1").plan(PlanType.PREMIUM)
                 .expiresAt(LocalDateTime.now().minusDays(1)).build()));
-        PlanService service = new PlanService(plans, transcriptions, 600, "");
+        PlanService service = new PlanService(plans, transcriptions, 600, "", usage);
 
         assertThat(service.resolve(user, false).premium()).isFalse();
     }
@@ -61,8 +62,8 @@ class PlanServiceTest {
         when(plans.findById("user-1")).thenReturn(Optional.of(UserPlan.builder()
                 .userId("user-1").plan(PlanType.PREMIUM).build()));
         when(transcriptions.countByCreatedByAndStatusIn(eq("user-1"), any())).thenReturn(0L);
-        when(transcriptions.sumDurationMsByCreatedBySince(eq("user-1"), any())).thenReturn(10L * 60_000);
-        PlanService service = new PlanService(plans, transcriptions, 600, "");
+        when(usage.transcriptionMs("user-1")).thenReturn(10L * 60_000);
+        PlanService service = new PlanService(plans, transcriptions, 600, "", usage);
 
         PlanService.PlanSnapshot snapshot = service.resolve(user, false);
 
@@ -78,8 +79,8 @@ class PlanServiceTest {
         when(plans.findById("user-1")).thenReturn(Optional.of(UserPlan.builder()
                 .userId("user-1").plan(PlanType.PREMIUM).build()));
         when(transcriptions.countByCreatedByAndStatusIn(eq("user-1"), any())).thenReturn(0L);
-        when(transcriptions.sumDurationMsByCreatedBySince(eq("user-1"), any())).thenReturn(600L * 60_000);
-        PlanService service = new PlanService(plans, transcriptions, 600, "");
+        when(usage.transcriptionMs("user-1")).thenReturn(600L * 60_000);
+        PlanService service = new PlanService(plans, transcriptions, 600, "", usage);
 
         assertThatThrownBy(() -> service.ensureTranscriptionAllowed(user, false))
                 .isInstanceOf(ResponseStatusException.class)
@@ -93,8 +94,8 @@ class PlanServiceTest {
         when(plans.findById("user-1")).thenReturn(Optional.of(UserPlan.builder()
                 .userId("user-1").plan(PlanType.PREMIUM).build()));
         when(transcriptions.countByCreatedByAndStatusIn(eq("user-1"), any())).thenReturn(1L);
-        when(transcriptions.sumDurationMsByCreatedBySince(eq("user-1"), any())).thenReturn(0L);
-        PlanService service = new PlanService(plans, transcriptions, 600, "");
+        when(usage.transcriptionMs("user-1")).thenReturn(0L);
+        PlanService service = new PlanService(plans, transcriptions, 600, "", usage);
 
         assertThatThrownBy(() -> service.ensureTranscriptionAllowed(user, false))
                 .isInstanceOf(ResponseStatusException.class)
@@ -106,8 +107,8 @@ class PlanServiceTest {
         UserPlanRepository plans = mock(UserPlanRepository.class);
         TranscriptionRepository transcriptions = mock(TranscriptionRepository.class);
         when(transcriptions.countByCreatedByAndStatusIn(anyString(), any())).thenReturn(0L);
-        when(transcriptions.sumDurationMsByCreatedBySince(anyString(), any())).thenReturn(0L);
-        PlanService service = new PlanService(plans, transcriptions, 600, "");
+        when(usage.transcriptionMs(anyString())).thenReturn(0L);
+        PlanService service = new PlanService(plans, transcriptions, 600, "", usage);
 
         assertThat(service.resolve(user, true).premium()).isTrue();
         assertThat(service.isPlanAdmin(user, true)).isTrue();
@@ -117,7 +118,7 @@ class PlanServiceTest {
     @Test
     void configuredAdminIdsCanManagePlans() {
         PlanService service = new PlanService(mock(UserPlanRepository.class), mock(TranscriptionRepository.class),
-                600, " user-1 , other ");
+                600, " user-1 , other ", usage);
 
         assertThat(service.isPlanAdmin(user, false)).isTrue();
         assertThat(service.isPlanAdmin(new AuthenticatedUser("user-9", "x", null), false)).isFalse();
@@ -127,7 +128,7 @@ class PlanServiceTest {
     void grantAtLeastKeepsLaterAdminExpiryAndExtendsShorterOne() {
         UserPlanRepository plans = mock(UserPlanRepository.class);
         when(plans.save(any(UserPlan.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        PlanService service = new PlanService(plans, mock(TranscriptionRepository.class), 600, "");
+        PlanService service = new PlanService(plans, mock(TranscriptionRepository.class), 600, "", usage);
         LocalDateTime adminExpiry = LocalDateTime.now().plusDays(365);
         LocalDateTime subscriptionExpiry = LocalDateTime.now().plusDays(33);
         when(plans.findById("target")).thenReturn(Optional.of(UserPlan.builder()
@@ -155,7 +156,7 @@ class PlanServiceTest {
     void shortenSubscriptionGrantOnlyTouchesRowsGrantedBySubscription() {
         UserPlanRepository plans = mock(UserPlanRepository.class);
         when(plans.save(any(UserPlan.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        PlanService service = new PlanService(plans, mock(TranscriptionRepository.class), 600, "");
+        PlanService service = new PlanService(plans, mock(TranscriptionRepository.class), 600, "", usage);
         LocalDateTime periodEnd = LocalDateTime.now().plusDays(10);
         when(plans.findById("admin-granted")).thenReturn(Optional.of(UserPlan.builder()
                 .userId("admin-granted").plan(PlanType.PREMIUM).expiresAt(null).grantedBy("admin-1").build()));
@@ -175,7 +176,7 @@ class PlanServiceTest {
         UserPlanRepository plans = mock(UserPlanRepository.class);
         when(plans.findById("target")).thenReturn(Optional.empty());
         when(plans.save(any(UserPlan.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        PlanService service = new PlanService(plans, mock(TranscriptionRepository.class), 600, "");
+        PlanService service = new PlanService(plans, mock(TranscriptionRepository.class), 600, "", usage);
 
         UserPlan saved = service.grant("target", PlanType.PREMIUM, null, "베타 테스터", "admin-1");
 

@@ -85,6 +85,8 @@ public class TranscriptionService {
     private final MinutesService minutesService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final long maxFileSizeBytes;
+    private final FileDeletionQueue fileDeletionQueue;
+    private final StorageQuotaService storageQuota;
 
     public TranscriptionService(
             TranscriptionRepository transcriptionRepository,
@@ -95,7 +97,9 @@ public class TranscriptionService {
             SpeechToTextProvider speechToTextProvider,
             TranscriptionProcessor transcriptionProcessor,
             MinutesService minutesService,
-            @Value("${app.media.max-file-size-mb:500}") long maxFileSizeMb
+            @Value("${app.media.max-file-size-mb:500}") long maxFileSizeMb,
+            FileDeletionQueue fileDeletionQueue,
+            StorageQuotaService storageQuota
     ) {
         this.transcriptionRepository = transcriptionRepository;
         this.projectRepository = projectRepository;
@@ -106,6 +110,8 @@ public class TranscriptionService {
         this.transcriptionProcessor = transcriptionProcessor;
         this.minutesService = minutesService;
         this.maxFileSizeBytes = maxFileSizeMb * 1024L * 1024L;
+        this.fileDeletionQueue = fileDeletionQueue;
+        this.storageQuota = storageQuota;
     }
 
     @Transactional
@@ -152,9 +158,12 @@ public class TranscriptionService {
         }
 
         String storagePath;
+        String reservation = storageQuota.reserve(user.authUserId(), file.getSize());
         try (InputStream input = file.getInputStream()) {
             storagePath = mediaStorageService.store(input, extension);
+            storageQuota.attach(reservation, storagePath);
         } catch (IOException e) {
+            storageQuota.release(reservation);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 저장하지 못했습니다.", e);
         }
 
@@ -177,6 +186,7 @@ public class TranscriptionService {
         } catch (RuntimeException e) {
             // DB에 남지 않은 파일은 바로 지운다. 커밋 단계에서 실패하는 경우는 afterCompletion에서 처리한다.
             mediaStorageService.delete(storagePath);
+            // Reservation is kept until orphan reconciliation verifies that the physical file is gone.
             throw e;
         }
         dispatchAfterCommit(saved.getId(), storagePath);
@@ -301,7 +311,7 @@ public class TranscriptionService {
                     if (!transcription.getStatus().isTerminal()) {
                         throw new ResponseStatusException(HttpStatus.CONFLICT, "처리 중인 전사는 삭제할 수 없습니다.");
                     }
-                    mediaStorageService.delete(transcription.getStoragePath());
+                    fileDeletionQueue.enqueue(transcription.getStoragePath());
                     transcriptionRepository.delete(transcription);
                     return true;
                 })

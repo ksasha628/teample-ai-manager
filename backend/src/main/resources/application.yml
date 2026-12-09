@@ -49,6 +49,18 @@ admin:
 
 # 프리미엄 요금제: 토스페이먼츠 빌링 구독 또는 관리자 수동 부여
 app:
+  ai:
+    free-monthly-count: ${AI_FREE_MONTHLY_COUNT:-1}
+    premium-monthly-count: ${AI_PREMIUM_MONTHLY_COUNT:-1}
+    monthly-budget-micros: ${AI_MONTHLY_BUDGET_MICROS:0}
+    input-micros-per-token: ${AI_INPUT_MICROS_PER_TOKEN:0}
+    output-micros-per-token: ${AI_OUTPUT_MICROS_PER_TOKEN:0}
+    stt-micros-per-minute: ${AI_STT_MICROS_PER_MINUTE:0}
+  operations:
+    webhook-url: ${OPERATOR_WEBHOOK_URL:}
+    sweep-ms: ${OPERATIONS_SWEEP_MS:60000}
+  rate-limit:
+    requests-per-minute: ${API_REQUESTS_PER_MINUTE:120}
   privacy:
     # Enable only AFTER explicit approval of migration and real deletion rollout.
     deletion-enabled: ${PRIVACY_DELETION_ENABLED:false}
@@ -59,7 +71,7 @@ app:
   # 쉼표로 구분한 정확한 Origin 목록. 와일드카드는 쓰지 않는다.
   cors-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   plan:
-    premium-monthly-minutes: ${PREMIUM_MONTHLY_MINUTES:600}
+    premium-monthly-minutes: ${PREMIUM_MONTHLY_MINUTES:-1}
     premium-price-krw: ${PREMIUM_PRICE_KRW:4900}
     admins: ${PLAN_ADMIN_USER_IDS:}
     renewal-check-delay-ms: ${SUBSCRIPTION_RENEWAL_CHECK_DELAY_MS:3600000}
@@ -68,6 +80,8 @@ app:
   security:
     token-encryption-key: ${APP_TOKEN_ENCRYPTION_KEY:}
   media:
+    user-quota-bytes: ${MEDIA_USER_QUOTA_BYTES:-1}
+    total-quota-bytes: ${MEDIA_TOTAL_QUOTA_BYTES:-1}
     dir: ${MEDIA_DIR:./data/media}
     max-file-size-mb: ${MEDIA_MAX_FILE_SIZE_MB:500}
     ffmpeg: ${FFMPEG_PATH:ffmpeg}
@@ -87,6 +101,7 @@ stt:
 # 결제위젯용 test_gck/test_gsk 키는 빌링에 쓰면 NOT_FOUND_MERCHANT가 난다.
 payments:
   toss:
+    webhook-secret: ${TOSS_WEBHOOK_SECRET:}
     base-url: ${TOSS_BASE_URL:https://api.tosspayments.com}
     client-key: ${TOSS_CLIENT_KEY:test_ck_D5GePWvyJnrK0W0k6q8gLzN97Eoq}
     secret-key: ${TOSS_SECRET_KEY:test_sk_zXLkKEypNArWmo50nX3lmeaxYG5R}

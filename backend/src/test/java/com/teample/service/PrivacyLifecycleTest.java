@@ -31,6 +31,8 @@ class PrivacyLifecycleTest {
     @Autowired ProjectMemberRepository members;
     @Autowired MinutesRepository minutes;
     @Autowired EntityManager em;
+    @Autowired FileDeletionQueue fileQueue;
+    @Autowired AiUsageService aiUsage;
     @BeforeEach void enableOnlyInMemory() { ReflectionTestUtils.setField(lifecycle, "deletionEnabled", true); }
     @AfterEach void disable() { ReflectionTestUtils.setField(lifecycle, "deletionEnabled", false); ReflectionTestUtils.setField(lifecycle, "resultRetentionDays", -1); }
 
@@ -80,6 +82,65 @@ class PrivacyLifecycleTest {
         em.flush(); lifecycle.cleanEndedProjects(); em.flush();
         assertThat(projects.existsById(ended.getId())).isFalse(); assertThat(projects.existsById(live.getId())).isTrue();
     }
+    @Test void trashOlderThan90DaysIsPurgedButRecentTrashRemains() {
+        var expired = project(false); expired.markDeleted(AppClock.now().minusDays(90).minusMinutes(1));
+        var recent = project(false); recent.markDeleted(AppClock.now().minusDays(89));
+        var restored = project(false); restored.markDeleted(AppClock.now().minusDays(100));
+        restored.restore(AppClock.today(), AppClock.now());
+        em.flush(); lifecycle.cleanEndedProjects(); em.flush();
+        assertThat(projects.existsById(expired.getId())).isFalse();
+        assertThat(projects.existsById(recent.getId())).isTrue();
+        assertThat(projects.existsById(restored.getId())).isTrue();
+    }
+
+    @Test void failedFileDeletionIsRecordedAndBackedOff() {
+        var job = new PrivacyFileJob(); job.setPath("missing/test.mp3"); em.persist(job); em.flush();
+        lifecycle.fileFailed(job.getId()); em.flush(); em.clear();
+        var saved = em.find(PrivacyFileJob.class, job.getId());
+        assertThat(saved.getAttempts()).isEqualTo(1);
+        assertThat(saved.getLastError()).isEqualTo("FILE_DELETE_FAILED");
+        assertThat(saved.getNextAttemptAt()).isAfter(AppClock.now());
+        assertThat(lifecycle.files()).extracting(PrivacyFileJob::getId).doesNotContain(job.getId());
+    }
+
+    @Test void repeatedFileDeletionEnqueueKeepsOneJob() {
+        fileQueue.enqueue("same/path.mp3");
+        fileQueue.enqueue("same/path.mp3");
+        em.flush();
+        assertThat(em.createQuery("select count(j) from PrivacyFileJob j where j.path=:path", Long.class)
+                .setParameter("path", "same/path.mp3").getSingleResult()).isEqualTo(1);
+    }
+
+    @Test void idempotencyKeyCannotBeReusedWithDifferentInputFingerprint() {
+        ReflectionTestUtils.setField(aiUsage, "budget", 100_000L);
+        ReflectionTestUtils.setField(aiUsage, "inputRate", 1L);
+        ReflectionTestUtils.setField(aiUsage, "outputRate", 1L);
+        ReflectionTestUtils.setField(aiUsage, "freeCount", 5L);
+        ReflectionTestUtils.setField(aiUsage, "premiumCount", 100L);
+        String key = RuntimeLock.hash("same-key");
+        aiUsage.reserve(RuntimeLock.hash("input-a"), "user-a", "project-a", key, "MINUTES", 1, 0, false);
+        assertThatThrownBy(() -> aiUsage.reserve(RuntimeLock.hash("input-b"), "user-a", "project-a", key, "MINUTES", 1, 0, false))
+                .hasMessageContaining("409");
+    }
+
+    @Test void withdrawalAnonymizesAiStorageAndSupportRecords() {
+        active("privacy-user");
+        var usage = new AiUsage(); usage.setId("usage-privacy"); usage.setUserId("privacy-user"); usage.setKind("MINUTES");
+        usage.setProjectId("project-private"); usage.setRequestKey("request-private"); usage.setInputFingerprint("fingerprint-private");
+        usage.setStatus("DONE"); usage.setCostMicros(123); em.persist(usage);
+        var reservation = new StorageReservation(); reservation.setId("reservation-private"); reservation.setUserId("privacy-user"); reservation.setPath("media/shared.wav"); reservation.setBytes(42); em.persist(reservation);
+        var ticket = new SupportTicket(); ticket.setUserId("privacy-user"); ticket.setCategory("PRIVACY"); ticket.setSubject("email@example.test"); ticket.setMessage("private contents"); em.persist(ticket);
+        em.flush();
+        lifecycle.requestDeletion("privacy-user", true); lifecycle.cleanAccount("privacy-user"); em.flush(); em.clear();
+        var savedUsage = em.find(AiUsage.class, "usage-privacy");
+        assertThat(savedUsage.getUserId()).isNull(); assertThat(savedUsage.getProjectId()).isNull();
+        assertThat(savedUsage.getRequestKey()).isNull(); assertThat(savedUsage.getInputFingerprint()).isNull();
+        assertThat(savedUsage.getCostMicros()).isEqualTo(123);
+        assertThat(em.find(StorageReservation.class, "reservation-private").getUserId()).isEqualTo("withdrawn");
+        var savedTicket = em.find(SupportTicket.class, ticket.getId());
+        assertThat(savedTicket.getUserId()).isEqualTo("withdrawn"); assertThat(savedTicket.getMessage()).isEqualTo("[deleted]");
+    }
+
     @Test void disabledCleanupNeverDeletesSources() {
         ReflectionTestUtils.setField(lifecycle, "deletionEnabled", false);
         var item = minutes(project(true), "keep until approval"); em.flush(); lifecycle.cleanEndedProjects();

@@ -38,6 +38,7 @@ export function AppSidebar() {
         </nav>
 
         <div className="mt-auto border-t border-zinc-200 px-3 pt-4 text-sm dark:border-zinc-800">
+          <Link href="/help" className="block px-3 py-2">문의 및 알림</Link>
           <SignOutButton className="w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-900" />
         </div>
       </aside>

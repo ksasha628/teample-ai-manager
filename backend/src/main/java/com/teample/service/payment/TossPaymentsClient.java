@@ -85,6 +85,16 @@ public class TossPaymentsClient {
         return parsePayment(root);
     }
 
+    public Payment findByOrderId(String orderId) throws TossPaymentsException {
+        String encoded = java.net.URLEncoder.encode(orderId, StandardCharsets.UTF_8).replace("+", "%20");
+        return parsePayment(request("/v1/payments/orders/" + encoded, null, Duration.ofSeconds(30)));
+    }
+    public Payment cancel(String paymentKey, String reason, String idempotencyKey) throws TossPaymentsException {
+        ObjectNode body = objectMapper.createObjectNode(); body.put("cancelReason", reason);
+        return parsePayment(request("/v1/payments/" + java.net.URLEncoder.encode(paymentKey, StandardCharsets.UTF_8)
+                .replace("+", "%20") + "/cancel", body, BILLING_TIMEOUT, idempotencyKey));
+    }
+
     BillingKey parseBillingKey(JsonNode root) throws TossPaymentsException {
         String billingKey = root.path("billingKey").asText("");
         if (billingKey.isBlank()) {
@@ -107,18 +117,30 @@ public class TossPaymentsClient {
     }
 
     private JsonNode post(String path, JsonNode body, Duration timeout) throws TossPaymentsException {
+        return request(path, body, timeout);
+    }
+
+    private JsonNode request(String path, JsonNode body, Duration timeout) throws TossPaymentsException {
+        return request(path, body, timeout, null);
+    }
+    private JsonNode request(String path, JsonNode body, Duration timeout, String idempotencyKey) throws TossPaymentsException {
         if (!isConfigured()) {
             throw new TossPaymentsException("NOT_CONFIGURED", "결제 키가 설정되지 않았습니다.");
         }
         String basic = Base64.getEncoder().encodeToString((secretKey + ":").getBytes(StandardCharsets.UTF_8));
         HttpRequest request;
         try {
-            request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path))
                     .header("Authorization", "Basic " + basic)
                     .header("Content-Type", "application/json")
-                    .timeout(timeout)
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
-                    .build();
+                    .timeout(timeout);
+            if (body == null) builder.GET();
+            else {
+                builder.POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
+                if (body.hasNonNull("orderId")) builder.header("Idempotency-Key", body.path("orderId").asText());
+            }
+            if (idempotencyKey != null) builder.header("Idempotency-Key", idempotencyKey);
+            request = builder.build();
         } catch (IOException e) {
             throw new TossPaymentsException("REQUEST_BUILD_FAILED", "결제 요청을 만들지 못했습니다.", e);
         }
@@ -140,6 +162,9 @@ public class TossPaymentsClient {
             throw new TossPaymentsException("INVALID_RESPONSE", "결제 서버 응답을 해석하지 못했습니다.", e);
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            if (response.statusCode() >= 500) {
+                throw new TossPaymentsException("HTTP_" + response.statusCode(), "결제 서버 오류로 결과를 확인하지 못했습니다.");
+            }
             String code = root.path("code").asText("HTTP_" + response.statusCode());
             String message = root.path("message").asText("결제 요청이 거절되었습니다.");
             throw new TossPaymentsException(code, message);

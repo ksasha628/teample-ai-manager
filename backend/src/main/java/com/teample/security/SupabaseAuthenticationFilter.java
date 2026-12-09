@@ -38,7 +38,7 @@ public class SupabaseAuthenticationFilter extends OncePerRequestFilter {
             Pattern.compile("^/api/todo-assignments/[^/]+$"),
             Pattern.compile("^/api/todos/[^/]+/progress$"),
             Pattern.compile("^/api/me(?:/.*)?$"),
-            Pattern.compile("^/api/admin/users(?:/.*)?$")
+            Pattern.compile("^/api/admin(?:/.*)?$")
     );
     private static final Pattern PROJECT_MEMBERS_PATH = Pattern.compile("^/api/projects/[^/]+/members(?:/[^/]+(?:/owner)?)?$");
     private static final Pattern PROJECT_INVITATIONS_PATH = Pattern.compile("^/api/projects/[^/]+/invitations(?:/active)?$");

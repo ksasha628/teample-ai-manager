@@ -14,7 +14,7 @@ import java.util.Set;
 @Component @Order(Ordered.HIGHEST_PRECEDENCE + 11) @RequiredArgsConstructor
 public class AccountAccessFilter extends OncePerRequestFilter {
     private final AccountPolicyService policy;
-    private static final Set<String> PUBLIC = Set.of("/api/health", "/api/auth/admin/verify");
+    private static final Set<String> PUBLIC = Set.of("/api/health", "/api/auth/admin/verify", "/api/payments/webhook");
     @Override protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         return "OPTIONS".equals(request.getMethod()) || !path.startsWith("/api/") || PUBLIC.contains(path);
@@ -28,6 +28,9 @@ public class AccountAccessFilter extends OncePerRequestFilter {
         if (!(resolved instanceof AuthenticatedUser user)) { deny(response, 401, "LOGIN_REQUIRED"); return; }
         String path = request.getRequestURI().substring(request.getContextPath().length());
         var state = policy.status(user.authUserId());
+        if ("SUSPENDED".equals(state.status()) && !path.equals("/api/me/account") && !path.startsWith("/api/me/support")) {
+            deny(response, 403, "ACCOUNT_SUSPENDED"); return;
+        }
         if (state.status().startsWith("DELET") && !path.equals("/api/me/account")) {
             deny(response, 403, "ACCOUNT_DELETED"); return;
         }

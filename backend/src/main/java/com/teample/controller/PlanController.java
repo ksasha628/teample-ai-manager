@@ -25,6 +25,7 @@ import java.util.List;
 public class PlanController {
 
     private final PlanService planService;
+    private final com.teample.service.OperationsService operations;
 
     /** 현재 사용자의 요금제와 프리미엄 사용량. */
     @GetMapping("/api/me/plan")
@@ -41,8 +42,15 @@ public class PlanController {
     ) {
         AuthenticatedUser user = authenticatedUser(request);
         ensurePlanAdmin(user, isAdmin(request));
-        return ResponseEntity.ok(UserPlanResponse.from(
-                planService.grant(userId, body.plan(), body.expiresAt(), body.note(), user.authUserId())));
+        operations.audit(user.authUserId(), "PLAN_CHANGE", userId, "REQUESTED");
+        try {
+            var granted = planService.grant(userId, body.plan(), body.expiresAt(), body.note(), user.authUserId());
+            operations.audit(user.authUserId(), "PLAN_CHANGE", userId, "DONE");
+            return ResponseEntity.ok(UserPlanResponse.from(granted));
+        } catch (RuntimeException error) {
+            operations.audit(user.authUserId(), "PLAN_CHANGE", userId, "FAILED");
+            throw error;
+        }
     }
 
     @GetMapping("/api/admin/users/plans")

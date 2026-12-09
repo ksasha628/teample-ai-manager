@@ -18,4 +18,7 @@ public class ServiceAccount {
     @Column(nullable = false) private boolean marketing;
     private LocalDateTime deletionRequestedAt;
     private LocalDateTime deletedAt;
+    @Column(nullable = false) private int deletionAttempts;
+    private LocalDateTime deletionLastAttemptAt;
+    private String deletionLastError;
 }
